@@ -65,6 +65,56 @@ python port\dreamcomp\tools\dc.py run port --window
 需要 Redump 的 cue + 3 轨（或 `.gdi` / `.chd`），版本必须是 USA `17707N V1.003`，
 `1ST_READ.BIN` 的 SHA-1 为 `0bee95a8c55d3b22f363c6ac35205540b2710c7d`。
 
+## 使用方式
+
+### 运行要求
+
+- Windows 10 / 11 x64
+- 支持 Vulkan 1.1+ 的显卡（NVIDIA / AMD / Intel 核显都可以）
+- 自备 Dreamcast 美版镜像：Redump 的 cue + 3 轨，或 `.gdi` / `.chd`
+
+### 拿着便携包的人
+
+便携包里是 `rayman2-recomp.exe`、运行库和两个脚本（中文名和英文名等价，任选其一）：
+
+1. 把镜像放进 `disc\` 目录（`.cue` 要连同 `.bin` 轨道一起放）。
+2. 双击 `安装数据.cmd`（或 `install-data.cmd`），等解包完成（约 950 MB，几分钟）。
+3. 装完可以把 `disc\` 里的镜像删掉。
+4. 以后双击 `启动游戏.cmd`（或 `play.cmd`）直接玩，不再读取任何镜像。
+
+只想先试试，放好镜像后直接双击 `启动游戏.cmd`，它会用镜像运行。
+
+> 本仓库只放源码，**不提供 exe 和 data**。上面说的便携包是别人打包给你的，
+> 里面的 exe 由各自按本仓库构建。
+
+### 从源码跑
+
+按上面「构建（Windows）」走到最后一行 `dc.py run port --window` 即可。
+`--window` 是窗口模式，去掉就是全屏。
+
+### 操作
+
+| 按键 | Dreamcast 手柄 |
+|---|---|
+| 方向键 | 十字键 / 移动 |
+| Z / X / A / S | A / B / X / Y |
+| Enter | Start |
+| Q / W | 左 / 右扳机 |
+| Esc | 退出 / 返回 |
+| F10 | 帧率显示 |
+| F11 | 抓帧（调试用） |
+| F12 | 截图 |
+
+Xbox 布局的手柄即插即用，可以和键盘同时生效。
+
+### 存档
+
+- 首次启动会在 `saves\` 里自动建一张空白卡 `rayman_a1.bin`（标准 128 KB VMU 镜像）。
+- 想用自己的卡：把 `.bin` 放进 `saves\`，只有一张时挂在 A1。
+- 放多张：按文件名排序挂到 A1、B1、C1、D1（最多 4 张），游戏里会出现 VMU 选择界面。
+- Flycast 的 `.vmu`、redream 的 `vmu0.bin` 是同一格式，可以直接拿来用；
+  PC 版存的档也能拷回实机 VMU。
+
 ## 引擎补丁说明
 
 `engine-patches/engine-changes.patch` 基于 `DreaXer/dreamcomp` 的 `rayman2` 分支
