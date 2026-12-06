@@ -106,6 +106,7 @@ python port\dreamcomp\tools\dc.py run port --window
 | F10 | 帧率显示 |
 | F11 | 抓帧（调试用） |
 | F12 | 截图 |
+| Alt + Enter | 全屏 |
 
 Xbox 布局的手柄即插即用，可以和键盘同时生效。
 
