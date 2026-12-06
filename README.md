@@ -22,7 +22,7 @@ AICA 音频、GD-ROM、Maple 手柄与 VMU）一起链接成 Windows 原生程�
 ## 法律声明
 
 - 本仓库不包含：光盘镜像、`1ST_READ.BIN`、从光盘提取的任何资源、翻译生成的 `gen/` 代码、
-  存档卡、截图/抓帧、编译好的 exe/dll。
+  存档卡、截图/抓帧、编译好的 exe/dll（Release 附件里的便携包含 exe，但同样不含任何游戏数据）。
 - 《Rayman 2》版权归 Ubisoft Entertainment 所有；本项目与 Ubisoft、Sega 无关，
   未获其授权或认可。
 - 你必须拥有该游戏的合法副本；请仅将其用于个人用途，并支持正版。
@@ -84,8 +84,10 @@ python port\dreamcomp\tools\dc.py run port --window
 
 只想先试试，放好镜像后直接双击 `启动游戏.cmd`，它会用镜像运行。
 
-> 本仓库只放源码，**不提供 exe 和 data**。上面说的便携包是别人打包给你的，
-> 里面的 exe 由各自按本仓库构建。
+> 本仓库的代码只有源码。编译好的便携包放在
+> [Releases](https://github.com/LoptrGit/rayman2-dc-port/releases/latest) 的 `v0.1` 附件里
+> （`Rayman2-DC-Port-v0.1.zip`，含 exe，**不含任何游戏数据**）；
+> 不想用打好的包，就按上面「构建（Windows）」自己编。
 
 ### 从源码跑
 
