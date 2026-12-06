@@ -1,0 +1,946 @@
+﻿diff --git a/cmake/DreamcompPort.cmake b/cmake/DreamcompPort.cmake
+index f61252c..fe83fc2 100644
+--- a/cmake/DreamcompPort.cmake
++++ b/cmake/DreamcompPort.cmake
+@@ -87,7 +87,9 @@ struct PortIcon {
+                                                 DREAMCOMP_PORT_TITLE="${ARG_TITLE}")
+   # Windows has no rpath: put the runtime DLLs of everything linked (SDL3) next to the executable.
+   # SDL3::SDL3 is an imported target scoped to the engine's directory, so name no target here.
+-  if(WIN32)
++  # Local build fix: skip when there is nothing to copy (no renderer and no SDL3), otherwise the
++  # list is empty and `cmake -E copy_if_different` is invoked with no arguments.
++  if(WIN32 AND (TARGET dream_render_vk OR TARGET SDL3::SDL3))
+     add_custom_command(TARGET ${id}_boot POST_BUILD
+       COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_RUNTIME_DLLS:${id}_boot>
+               $<TARGET_FILE_DIR:${id}_boot>
+diff --git a/docs/engine-changes.md b/docs/engine-changes.md
+index c3a7035..502f22f 100644
+--- a/docs/engine-changes.md
++++ b/docs/engine-changes.md
+@@ -97,6 +97,16 @@ then re-check every row below (a row whose change upstream absorbed is moved to
+ | 2026-11-09 | `engine/render/src/interpolate.cpp` | Within a group of identical strips, `match_frames` assigns the nearest pairs first (sorted candidates; groups above 65536 candidate pairs keep the per-strip nearest pick) | Rayman 2 name entry: a letter turned into a third "A" took the next A's partner, which took the last one's, so the A's jumped (seen by the user). Scripted reproduction did not change the letter; confirmed gone by the user | not offered yet |
+ | 2026-11-09 | `engine/runtime/boot/boot_main.cpp`, `engine/runtime/include/dream/runtime/hle/flash.h`, `engine/runtime/src/hle/flash.cpp` | `--language NAME` (english default, french, german, spanish, italian, japanese; `language_from_name`) sets the synthesised flash's language instead of hard-coded English; a loaded `--flash` keeps its own | Multi-language discs (Rayman 2 USA: En/Fr/De/Es/It) follow the console language; dreamcomp's `language` setting passes it. Checked: Rayman 2 menus in German with `--set language=german` | not offered yet |
+ 
++| 2026-12-06 | `engine/render/src/vk/renderer.cpp` | Bump-map polygons skipped in `draw()` (TCW pixel format 4) | Rayman 2 draws the terrain twice: the grass texture in the opaque list, then a 64x64 bump map over the same triangles in the translucent list with additive blending. The shader has no bump mode, so the normal data was added to the framebuffer and the whole ground turned blue-violet (seen by the user). Offline replay of the user's F11 capture: 64 bump polygons skipped, 738 -> 674 drawn, ground back to grass | not offered yet |
++| 2026-12-06 | `engine/render/src/vk/texture_cache.cpp`, `engine/render/include/dream/render/vk/texture_cache.h` | A rejected texture is retried after 120 frames; both rejection paths log the TCW/TSP or the texture description (first 32 each) | A rejection used to be cached for the whole session, so a transient failure (texture still being uploaded) stayed wrong. Rayman 2 reported 0 failed in the scene with the blue ground, so this is robustness, not that bug's cause | not offered yet |
++| 2026-12-06 | `engine/runtime/boot/boot_main.cpp`, `cmake/DreamcompPort.cmake`, `engine/runtime/src/maple/maple.cpp`, `engine/runtime/src/gdrom/disc.cpp` | MinGW/GCC build fixes and diagnostics: unconditional `<thread>`, `g_game_thread_cycles` fallback, `default_bindings_path` guarded, DLL copy skipped when the list is empty, `--press` holds 2 frames, `DREAM_VMU_TRACE` / `DREAM_GDROM_TRACE` | Building this tree with MinGW GCC 16 on Windows (no MSVC installed). MSVC/clang-cl pull in `<thread>` transitively and never expand `TARGET_RUNTIME_DLLS` empty | not offered yet |
++
++| 2026-12-06 | `engine/render/src/texture.cpp`, `engine/render/shaders/geometry.frag`, `engine/render/src/vk/renderer.cpp` | Bump maps decoded as 4444 (real nibbles instead of a constant) and lit in the fragment shader with Flycast's formula: normal from two 4-bit angle pairs, light from the offset colour, white highlight with the lit amount as alpha, shaded through mode 2. The offset colour is no longer added for bump polygons | Rayman 2 draws the terrain a second time with a 64x64 bump map and additive blending. Replay of the user's F11 capture: average difference from the skip-everything version 1.66/255, concentrated on the grass and water as the intended ripple highlight | not offered yet |
++
++| 2026-12-06 | `engine/runtime/src/gdrom/sparse_disc.cpp`, `engine/runtime/include/dream/runtime/gdrom/sparse_disc.h`, `engine/runtime/boot/boot_main.cpp`, `engine/runtime/CMakeLists.txt` | `--install DIR` extracts the disc once (manifest, metadata sectors, audio, files) and `--data DIR` runs from that folder with no disc image: a `SparseDisc` maps the FADs the game still asks for onto the extracted files | Static recompilation embeds the code but not the assets, so the port needed the disc for ~1 GB of levels and textures. Verified: install of the USA disc (932 files, 966 MB, 940 KB metadata), then a 60 s run with the disc folder renamed away (0 untranslated, 0 unmapped, same frame count as with the image) | not offered yet |
++
++| 2026-12-06 | `engine/render/src/vk/renderer.cpp` | the bump pass is skipped by default; `DREAM_BUMP=1` turns the experimental lighting back on | the lighting mixed the vertex base colour with the texel normal and, in dark levels, replaced the textured terrain with flat wedges. Verified on a capture of the Sanctuary: skipping the pass restores the texture (mean abs diff 7.79 against the lighting version, 458816 pixels changed); the same capture with `DREAM_NO_MODVOL=1` changed only 556 pixels, so the wedges were not the shadow pass | not offered yet |
++
+ ## Upstreamed
+ 
+ None yet.
+diff --git a/engine/render/include/dream/render/vk/texture_cache.h b/engine/render/include/dream/render/vk/texture_cache.h
+index 202f82e..3c2c05e 100644
+--- a/engine/render/include/dream/render/vk/texture_cache.h
++++ b/engine/render/include/dream/render/vk/texture_cache.h
+@@ -107,6 +107,9 @@ private:
+         HostBuffer staging;
+         TextureInfo info;
+         std::uint64_t last_frame = 0;
++        // Local fix: a rejected texture is retried after a while; the rejection can be transient.
++        bool failed = false;
++        std::uint64_t fail_frame = 0;
+     };
+     // Per hardware key: what the key needs to know before the texture is decoded (dreamcomp).
+     struct Meta {
+diff --git a/engine/render/shaders/geometry.frag b/engine/render/shaders/geometry.frag
+index 6437bc0..26f8d53 100644
+--- a/engine/render/shaders/geometry.frag
++++ b/engine/render/shaders/geometry.frag
+@@ -55,6 +55,17 @@ void main() {
+         vec4 texel = texture(tex, v_uv.xy / inv_w);
+         if ((push.mode & 8) != 0)
+             texel.a = 1.0;
++        // Bump map: the texel holds the normal as two angles, and the offset colour is the light
++        // (Flycast shaders.cpp). The result is a white highlight whose alpha is the lit amount, so
++        // shading mode 2 blends it into the base colour.
++        if ((push.mode & 1024) != 0) {
++            float s = 1.57079632679 * (texel.a * 15.0 * 16.0 + texel.r * 15.0) / 255.0;
++            float r = 6.28318530718 * (texel.g * 15.0 * 16.0 + texel.b * 15.0) / 255.0;
++            texel.a = clamp(offset_colour.a + offset_colour.r * sin(s) +
++                                offset_colour.g * cos(s) * cos(r - 6.28318530718 * offset_colour.b),
++                            0.0, 1.0);
++            texel.rgb = vec3(1.0);
++        }
+         const int shading = push.mode & 3;
+         if (shading == 0) {  // decal
+             colour = vec4(texel.rgb, texel.a);
+@@ -66,7 +77,7 @@ void main() {
+             colour = vec4(texel.rgb * base.rgb, texel.a * base.a);
+         }
+     }
+-    if ((push.mode & 16) != 0)
++    if ((push.mode & 16) != 0 && (push.mode & 1024) == 0)
+         colour.rgb += offset_colour.rgb;
+ 
+     // Fog after the colour is complete (Flycast shaders.cpp, after colorClamp).
+diff --git a/engine/render/src/texture.cpp b/engine/render/src/texture.cpp
+index 95f1beb..62e047a 100644
+--- a/engine/render/src/texture.cpp
++++ b/engine/render/src/texture.cpp
+@@ -232,10 +232,11 @@ u32 unpack_16(PixelFormat format, u16 p) {
+             return unpack_565(p);
+         case PixelFormat::Argb4444:
+             return unpack_4444(p);
+-        // A bump map stores a normal as two angles. Until lighting uses it, showing it as a flat
+-        // mid-grey is honest: it is not colour data and interpreting it as colour looks wrong.
++        // A bump map's texel is two 4-bit pairs: the normal as two angles (Flycast decodes it as
++        // 4444 and reconstructs the bytes in the shader). Decoding it as 4444 hands the shader the
++        // nibbles it needs; showing it as colour is only a fallback.
+         case PixelFormat::BumpMap:
+-            return pack_rgba(128, 128, 255, 255);
++            return unpack_4444(p);
+         default:
+             return 0;
+     }
+diff --git a/engine/render/src/vk/renderer.cpp b/engine/render/src/vk/renderer.cpp
+index 4c03034..4fbf9eb 100644
+--- a/engine/render/src/vk/renderer.cpp
++++ b/engine/render/src/vk/renderer.cpp
+@@ -513,6 +513,16 @@ void Renderer::draw(VkCommandBuffer cmd, const Frame& frame, const FrameGeometry
+             bound = VK_NULL_HANDLE;
+         }
+         const Polygon& p = *item.poly;
++        // Bump maps are lighting data: shade them from the normal packed in the texel, with the
++        // offset colour as the light (Flycast shaders.cpp), instead of drawing the normals as
++        // colour. The fragment shader does the work; this only tells it which pass this is.
++        const bool bump = pcw_texture(p.pcw) && ((p.tcw >> 27) & 7u) == 4u;
++        // The lighting path below is still an approximation: in dark levels its base colour
++        // replaces the terrain instead of adding a highlight, which shows as flat wedges. The
++        // opaque pass already drew the real texture, so skip the bump pass by default and keep
++        // the experimental lighting behind DREAM_BUMP=1.
++        if (bump && !std::getenv("DREAM_BUMP"))
++            continue;
+         PipelineKey key{};
+         key.depth_mode = isp_depth_mode(p.isp) & 7u;
+         // As Flycast (pipeline.cpp): punch-through always GREATER_EQUAL with depth writes;
+@@ -547,6 +557,8 @@ void Renderer::draw(VkCommandBuffer cmd, const Frame& frame, const FrameGeometry
+         push.mode = 0;
+         if (set) {
+             push.mode = static_cast<std::int32_t>(tsp_shading_instruction(p.tsp)) | 4;
++            if (bump)
++                push.mode |= 1024;  // the fragment shader's bump lighting path
+             if (tsp_ignore_texture_alpha(p.tsp))
+                 push.mode |= 8;
+             ++textured_polygons;
+diff --git a/engine/render/src/vk/texture_cache.cpp b/engine/render/src/vk/texture_cache.cpp
+index 913c441..a02f927 100644
+--- a/engine/render/src/vk/texture_cache.cpp
++++ b/engine/render/src/vk/texture_cache.cpp
+@@ -354,15 +354,26 @@ VkDescriptorSet TextureCache::get(VkCommandBuffer cmd, std::uint32_t tcw, std::u
+         }
+     }
+     if (auto it = entries_.find(key); it != entries_.end()) {
+-        ++hits;
+-        it->second.last_frame = frame_;
+-        return it->second.set;
++        // Local fix: a rejection may be transient (the guest still uploads the texture), so retry
++        // it after two seconds instead of keeping the failure for the whole session.
++        if (it->second.failed && frame_ - it->second.fail_frame >= 120) {
++            entries_.erase(it);
++        } else {
++            ++hits;
++            it->second.last_frame = frame_;
++            return it->second.set;
++        }
+     }
+ 
+     Entry e;
+     e.last_frame = frame_;
+     if (!describe_texture(tcw, tsp, 0, e.info)) {
+         ++failed;
++        static unsigned describe_fail_logs = 0;
++        if (describe_fail_logs++ < 32)
++            std::fprintf(stderr, "texture describe failed: tcw=0x%08x tsp=0x%08x\n", tcw, tsp);
++        e.failed = true;
++        e.fail_frame = frame_;
+         entries_.emplace(key, std::move(e));  // remember the failure so it is not retried per frame
+         return VK_NULL_HANDLE;
+     }
+@@ -407,6 +418,11 @@ VkDescriptorSet TextureCache::get(VkCommandBuffer cmd, std::uint32_t tcw, std::u
+                          e.info.describe().c_str());
+         if (!decoded_ok) {
+             ++failed;
++            static unsigned decode_fail_logs = 0;
++            if (decode_fail_logs++ < 32)
++                std::fprintf(stderr, "texture decode failed: %s\n", e.info.describe().c_str());
++            e.failed = true;
++            e.fail_frame = frame_;
+             entries_.emplace(key, std::move(e));
+             return VK_NULL_HANDLE;
+         }
+diff --git a/engine/runtime/CMakeLists.txt b/engine/runtime/CMakeLists.txt
+index f5c2c39..e2154de 100644
+--- a/engine/runtime/CMakeLists.txt
++++ b/engine/runtime/CMakeLists.txt
+@@ -18,6 +18,7 @@ add_library(dream_runtime STATIC
+   src/system.cpp
+   src/gdrom/disc.cpp
+   src/gdrom/mod_disc.cpp
++  src/gdrom/sparse_disc.cpp
+   src/hle/flash.cpp
+   src/hle/bios.cpp
+   src/maple/maple.cpp
+diff --git a/engine/runtime/boot/boot_main.cpp b/engine/runtime/boot/boot_main.cpp
+index 4888b5f..4fbba81 100644
+--- a/engine/runtime/boot/boot_main.cpp
++++ b/engine/runtime/boot/boot_main.cpp
+@@ -31,6 +31,7 @@
+ #include "dream/runtime/aica/rtc.h"
+ #include "dream/runtime/gdrom/disc.h"
+ #include "dream/runtime/gdrom/mod_disc.h"
++#include "dream/runtime/gdrom/sparse_disc.h"
+ #include "dream/runtime/sha1.h"
+ #include "dream/runtime/host_ext.h"
+ #include "dream/runtime/hle/bios.h"
+@@ -48,6 +49,7 @@
+ #include "dream/runtime/devinterp/replay.h"
+ #endif
+ #include "dream/translator/config/game_config.h"
++#include <thread>  // local build fix: MSVC pulls this in transitively, GCC does not
+ #ifdef DREAM_WITH_AUDIO
+ #include "dream/audio/sink.h"
+ #endif
+@@ -109,6 +111,12 @@ void print_guest_backtrace() {
+ #endif
+ }
+ 
++#ifndef DREAM_WITH_RENDERER
++// Local build fix: the report's CPU-cycle line is set by the windowed path only; with the
++// renderer off it must still exist because report_text() reads it unconditionally.
++static std::uint64_t g_game_thread_cycles = 0;
++#endif
++
+ #ifdef DREAM_WITH_RENDERER
+ // The windowed mode (WP2.3 step 6). Nothing here is constructed without --window, so the default
+ // run stays exactly as headless as it was, which is what CI builds and what the emitter's
+@@ -1175,7 +1183,8 @@ std::string report_text(dream::System& sys, dream::hle::Bios& bios, const dream:
+                         const char* stop, double host_seconds, const std::vector<char>& image,
+                         std::uint32_t image_base, const dream::maple::Bus& maple,
+                         const dream::maple::Controller* pad_ptr,
+-                        const dream::maple::MemoryCard* card_ptr, const dream::aica::Aica& aica,
++                        const std::vector<dream::maple::MemoryCard*>& cards,
++                        const dream::aica::Aica& aica,
+                         const dream::holly::G2Dma& g2, const dream::holly::SysBlock& sb,
+                         const dream::sh4::Dmac& dmac) {
+     std::string s;
+@@ -1236,14 +1245,15 @@ std::string report_text(dream::System& sys, dream::hle::Bios& bios, const dream:
+                       l.polygons, l.sprites, l.modvols, l.vertices, l.ends);
+         s += buf;
+     }
+-    if (card_ptr) {
++    for (std::size_t i = 0; i < cards.size(); ++i) {
++        const auto* card = cards[i];
+         std::snprintf(buf, sizeof buf,
+-                      "memory card: %llu block reads, %llu block writes, %llu media-info reads, "
+-                      "%llu screen writes\n",
+-                      static_cast<unsigned long long>(card_ptr->block_reads),
+-                      static_cast<unsigned long long>(card_ptr->block_writes),
+-                      static_cast<unsigned long long>(card_ptr->media_info_reads),
+-                      static_cast<unsigned long long>(card_ptr->screen_writes));
++                      "memory card %zu: %llu block reads, %llu block writes, %llu media-info "
++                      "reads, %llu screen writes\n",
++                      i + 1, static_cast<unsigned long long>(card->block_reads),
++                      static_cast<unsigned long long>(card->block_writes),
++                      static_cast<unsigned long long>(card->media_info_reads),
++                      static_cast<unsigned long long>(card->screen_writes));
+         s += buf;
+     }
+     {
+@@ -1567,7 +1577,11 @@ void usage(const char* argv0, std::FILE* out) {
+         "                         [disc] image. Without an extracted [binary] path the boot\n"
+         "                         file is read off this disc and checked against\n"
+         "                         [disc] sha1_1st_read.\n"
++        "  --install DIR          extract the disc into DIR (manifest + files + metadata) and exit.\n"
++        "  --data DIR             run from an installed DIR: no disc image is read at all.\n"
+         "  --vmu FILE             a 128 KB memory-card image; writes are saved back to it.\n"
++        "                         Repeat for ports A-D (the first is A1).\n"
++        "  --vmu-dir DIR          every .bin in DIR, sorted, as cards A1, B1, C1, D1.\n"
+         "  --mod DIR              serve DIR's files in place of the disc's (repeatable; the first\n"
+         "                         --mod providing a file wins; dreamcomp docs/MODS.md)\n"
+         "  --rumble N             controller rumble strength, 0 (off) to 100 percent (default)\n"
+@@ -1730,6 +1744,8 @@ int main(int argc, char** argv) {
+                                       // start on a synthetic one.
+     std::string language = "english";  // --language NAME (dreamcomp): the console's language
+     const char* disc_override = nullptr;  // --disc FILE (dreamcomp): the image, overriding [disc]
++    std::string data_dir;                 // --data DIR: run from an installed folder
++    std::string install_dir;              // --install DIR: extract the disc into DIR and exit
+     float render_aspect = 0.0f;           // --render-aspect A (dreamcomp): render target shape
+     // --mod DIR (dreamcomp, repeatable): file-replacement mod roots layered over the disc
+     // (gdrom/mod_disc.h); the first root providing a file wins.
+@@ -1741,9 +1757,7 @@ int main(int argc, char** argv) {
+     bool interpolate_frames = false;      // --interpolate (dreamcomp): a blended frame between renders
+     bool interpolate_auto = false;        // --interpolate-auto: only on displays above 60 Hz
+     bool sync_display = false;            // --sync-display (dreamcomp): pace at the display's rate
+-    std::string vmu;                  // --vmu FILE: a 128 KB memory-card image in the standard
+-                                      // layout, as any Dreamcast tool or emulator writes. Writes
+-                                      // go back to the file. Never committed: owner data.
++    std::vector<std::string> vmu_paths;  // --vmu FILE (repeatable) / --vmu-dir DIR: cards A1..D1
+     std::string dump_vram;            // --dump-vram FILE: video memory and the PVR registers, so
+                                       // the renderer's tools can decode a capture's textures
+     std::uint64_t dump_ta_frame = 0;  // --dump-ta-frame N: which render to capture (default: the
+@@ -1863,6 +1877,10 @@ int main(int argc, char** argv) {
+             flash_dump = argv[++i];
+         } else if (!std::strcmp(argv[i], "--disc") && i + 1 < argc)
+             disc_override = argv[++i];
++        else if (!std::strcmp(argv[i], "--data") && i + 1 < argc)
++            data_dir = argv[++i];
++        else if (!std::strcmp(argv[i], "--install") && i + 1 < argc)
++            install_dir = argv[++i];
+         else if (!std::strcmp(argv[i], "--mod") && i + 1 < argc)
+             mod_roots.emplace_back(argv[++i]);
+         else if (!std::strcmp(argv[i], "--rumble") && i + 1 < argc)
+@@ -1872,7 +1890,17 @@ int main(int argc, char** argv) {
+         else if (!std::strcmp(argv[i], "--soft-clip"))
+             soft_clip = true;
+         else if (!std::strcmp(argv[i], "--vmu") && i + 1 < argc)
+-            vmu = argv[++i];
++            vmu_paths.emplace_back(argv[++i]);
++        else if (!std::strcmp(argv[i], "--vmu-dir") && i + 1 < argc) {
++            // Every .bin in the folder, sorted, as cards A1, B1, C1, D1 (at most four).
++            std::vector<std::string> found;
++            std::error_code ec;
++            for (const auto& e : std::filesystem::directory_iterator(argv[++i], ec))
++                if (e.is_regular_file() && e.path().extension() == ".bin")
++                    found.push_back(e.path().string());
++            std::sort(found.begin(), found.end());
++            for (auto& f : found) vmu_paths.push_back(std::move(f));
++        }
+         else if (!std::strcmp(argv[i], "--dump-ta-frame") && i + 1 < argc)
+             dump_ta_frame = std::strtoull(argv[++i], nullptr, 0);
+         else if (!std::strcmp(argv[i], "--dump-ta-at-frame") && i + 1 < argc)
+@@ -1992,13 +2020,36 @@ int main(int argc, char** argv) {
+     std::unique_ptr<dream::gdrom::Disc> disc;
+     if (disc_override)
+         cfg.disc_image = std::filesystem::path(disc_override);
+-    if (cfg.disc_image) {
++    if (!data_dir.empty()) {
++        disc = dream::gdrom::open_sparse(std::filesystem::path(data_dir), err);
++        if (!disc) {
++            std::fprintf(stderr, "data: %s\n", err.c_str());
++            return 2;
++        }
++        std::printf("data: %s\n", data_dir.c_str());
++    } else if (cfg.disc_image) {
+         disc = dream::gdrom::open_disc(*cfg.disc_image, err);
+         if (!disc) {
+             std::fprintf(stderr, "disc: %s\n", err.c_str());
+             return 2;
+         }
+     }
++    if (!install_dir.empty()) {
++        if (!disc) {
++            std::fprintf(stderr, "--install needs a disc image (--disc FILE)\n");
++            return 2;
++        }
++        std::string install_log;
++        if (!dream::gdrom::install_disc(*disc, std::filesystem::path(install_dir), err,
++                                        &install_log)) {
++            std::fprintf(stderr, "install: %s\n", err.c_str());
++            return 2;
++        }
++        std::printf("%s\n", install_log.c_str());
++        std::printf("installed into %s; the disc image is no longer needed (use --data %s)\n",
++                    install_dir.c_str(), install_dir.c_str());
++        return 0;
++    }
+     std::vector<char> bytes;
+     if (std::ifstream in{cfg.binary_path, std::ios::binary}) {
+         bytes.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+@@ -2193,9 +2244,34 @@ int main(int argc, char** argv) {
+     dream::maple::Bus maple(sys.sched, sys.holly, sys.memory);
+     auto pad = std::make_unique<dream::maple::Controller>();
+     dream::maple::Controller* pad_ptr = pad.get();
+-    // A memory card in the controller's first expansion slot, where the hardware puts one.
+-    dream::maple::MemoryCard* card_ptr = nullptr;
+-    if (!vmu.empty()) {
++    maple.attach(0, std::move(pad));
++    // dreamcomp: a vibration pack in every attached controller's slot 1, reported to the window
++    // as gamepad rumble for that player. `rumble_fn` stays empty headless.
++    std::function<void(unsigned, float, unsigned)> rumble_fn;
++    auto make_pack = [&rumble_fn](unsigned port) {
++        auto pack = std::make_unique<dream::maple::VibrationPack>();
++        pack->on_vibrate = [&rumble_fn, port](float strength, unsigned ms) {
++            if (rumble_fn)
++                rumble_fn(port, strength, ms);
++        };
++        return pack;
++    };
++    maple.attach_expansion(0, 1, make_pack(0));
++    // Players 2-4: a controller (and pack) on ports B-D exists only while a pad drives that
++    // player, so a game sees the second controller appear when it is plugged in.
++    std::array<dream::maple::Controller*, dream::maple::Bus::kPorts> port_pads{pad_ptr};
++    // Memory cards: one per --vmu / --vmu-dir entry, in port order A1, B1, C1, D1. A port that
++    // gets a card also gets a controller, because the game finds expansion devices through the
++    // controller's reply.
++    std::vector<dream::maple::MemoryCard*> card_ptrs;
++    for (std::size_t port = 0; port < vmu_paths.size() && port < dream::maple::Bus::kPorts; ++port) {
++        if (port > 0 && !port_pads[port]) {
++            auto c = std::make_unique<dream::maple::Controller>();
++            port_pads[port] = c.get();
++            maple.attach(port, std::move(c));
++            maple.attach_expansion(port, 1, make_pack(port));
++        }
++        const std::string& vmu = vmu_paths[port];
+         auto card = std::make_unique<dream::maple::MemoryCard>();
+         switch (card->load(vmu)) {
+             case dream::maple::CardStatus::Ok:
+@@ -2232,25 +2308,9 @@ int main(int argc, char** argv) {
+                 std::fprintf(stderr, "cannot read the memory card image %s\n", vmu.c_str());
+                 return 2;
+         }
+-        card_ptr = card.get();
+-        maple.attach_expansion(0, 0, std::move(card));
++        card_ptrs.push_back(card.get());
++        maple.attach_expansion(port, 0, std::move(card));
+     }
+-    maple.attach(0, std::move(pad));
+-    // dreamcomp: a vibration pack in every attached controller's slot 1, reported to the window
+-    // as gamepad rumble for that player. `rumble_fn` stays empty headless.
+-    std::function<void(unsigned, float, unsigned)> rumble_fn;
+-    auto make_pack = [&rumble_fn](unsigned port) {
+-        auto pack = std::make_unique<dream::maple::VibrationPack>();
+-        pack->on_vibrate = [&rumble_fn, port](float strength, unsigned ms) {
+-            if (rumble_fn)
+-                rumble_fn(port, strength, ms);
+-        };
+-        return pack;
+-    };
+-    maple.attach_expansion(0, 1, make_pack(0));
+-    // Players 2-4: a controller (and pack) on ports B-D exists only while a pad drives that
+-    // player, so a game sees the second controller appear when it is plugged in.
+-    std::array<dream::maple::Controller*, dream::maple::Bus::kPorts> port_pads{pad_ptr};
+     auto sync_ports = [&](unsigned players) {
+         for (unsigned port = 1; port < dream::maple::Bus::kPorts; ++port) {
+             const bool want = port < players;
+@@ -2304,7 +2364,7 @@ int main(int argc, char** argv) {
+             const std::uint64_t f = sys.spg.frames();
+             std::uint16_t held = 0;
+             for (const auto& [start, bit] : scripted)
+-                if (f >= start && f < start + 8)
++                if (f >= start && f < start + 2)
+                     held |= bit;
+             pad_ptr->state.buttons = static_cast<std::uint16_t>(0xFFFFu & ~held);
+         }
+@@ -3151,7 +3211,7 @@ int main(int argc, char** argv) {
+         }
+     }
+     const std::string text = report_text(sys, bios, pvr, stop, host_s, bytes, cfg.link_address,
+-                                         maple, pad_ptr, card_ptr, aica, g2, sysblock, dmac);
++                                         maple, pad_ptr, card_ptrs, aica, g2, sysblock, dmac);
+     std::fputs(text.c_str(), stdout);
+     {
+         const std::string rel = suggest_relocations(sys, bytes, cfg.link_address, cfg.load_address,
+@@ -3297,9 +3357,13 @@ LONG WINAPI on_crash(EXCEPTION_POINTERS* ep) {
+                      reinterpret_cast<void*>(r->ExceptionInformation[1]));
+     std::fprintf(stderr, "\n");
+     // The dump: where the bindings live, which every port has and the player can find.
++#ifdef DREAM_WITH_RENDERER
+     std::string dir = dream::render::vk::default_bindings_path();
+     const auto slash = dir.find_last_of("/\\");
+     dir = slash == std::string::npos ? std::string() : dir.substr(0, slash + 1);
++#else
++    std::string dir;  // no renderer: the dump lands in the working directory
++#endif
+     char name[64];
+     std::snprintf(name, sizeof name, "crash-%llu.dmp",
+                   static_cast<unsigned long long>(std::time(nullptr)));
+diff --git a/engine/runtime/include/dream/runtime/gdrom/sparse_disc.h b/engine/runtime/include/dream/runtime/gdrom/sparse_disc.h
+new file mode 100644
+index 0000000..d165d4e
+--- /dev/null
++++ b/engine/runtime/include/dream/runtime/gdrom/sparse_disc.h
+@@ -0,0 +1,66 @@
++// Installed-data disc: runs a title from a folder extracted from the player's own disc, with no
++// disc image present. The game still reads by FAD; this serves those sectors from the folder.
++//
++// `install_disc()` walks the disc once and writes:
++//   <dir>/manifest.txt   tracks, metadata sector runs and file extents (path, LBA, size)
++//   <dir>/meta.bin       every non-zero data sector not owned by a file (PVD, directories, IP.BIN)
++//   <dir>/audio.bin      audio tracks, raw 2352-byte sectors, in track order
++//   <dir>/files/<path>   every file of the disc's ISO9660, unchanged
++//
++// `SparseDisc` reads that folder back: a data sector comes from meta.bin or from the file that
++// owns its LBA (framed into 2352 with the user bytes at offset 16, as a mode-1 sector); an audio
++// sector comes from audio.bin. Nothing here needs the original image, and no game data is
++// redistributed: the folder is the player's own extraction.
++#pragma once
++
++#include <cstdint>
++#include <cstdio>
++#include <filesystem>
++#include <map>
++#include <string>
++#include <vector>
++
++#include "dream/runtime/gdrom/disc.h"
++
++namespace dream::gdrom {
++
++// Writes the installed-data folder described above. False and `error` on failure.
++bool install_disc(Disc& disc, const std::filesystem::path& dir, std::string& error,
++                  std::string* log = nullptr);
++
++// Opens an installed folder. nullptr and `error` when the manifest is missing or unreadable.
++std::unique_ptr<Disc> open_sparse(const std::filesystem::path& dir, std::string& error);
++
++class SparseDisc final : public Disc {
++public:
++    struct Range {
++        std::uint32_t lba = 0;
++        std::uint32_t sectors = 0;
++        std::uint64_t offset = 0;  // into meta.bin, or byte offset in the file
++        std::uint32_t size = 0;    // file bytes in this extent (0 for meta)
++        int file = -1;             // index into files_, -1 for meta
++    };
++    struct File {
++        std::string path;
++        std::FILE* handle = nullptr;
++    };
++
++    ~SparseDisc() override;
++    bool read_raw(std::uint32_t lba, std::uint8_t* out) override;
++
++    bool load(const std::filesystem::path& dir, std::string& error);
++
++private:
++    std::filesystem::path dir_;
++    std::vector<std::uint8_t> meta_;
++    std::vector<Range> ranges_;  // sorted by lba
++    std::vector<File> files_;
++    std::vector<std::uint64_t> audio_offsets_;  // per track index, into audio.bin
++    std::FILE* audio_ = nullptr;
++    std::vector<std::uint8_t> sector_;
++
++    const Range* find(std::uint32_t lba) const;
++    bool sector_user(std::uint32_t lba, std::uint8_t out[kUserBytes]);
++};
++
++}  // namespace dream::gdrom
+diff --git a/engine/runtime/src/gdrom/disc.cpp b/engine/runtime/src/gdrom/disc.cpp
+index e90bc60..ccdbde3 100644
+--- a/engine/runtime/src/gdrom/disc.cpp
++++ b/engine/runtime/src/gdrom/disc.cpp
+@@ -3,6 +3,7 @@
+ 
+ #include <algorithm>
+ #include <cstdio>
++#include <cstdlib>
+ #include <cstring>
+ #include <fstream>
+ #include <map>
+@@ -44,6 +45,8 @@ void Disc::finish_tracks() {
+ }
+ 
+ bool Disc::read_user(std::uint32_t lba, std::uint8_t* out) {
++    if (std::getenv("DREAM_GDROM_TRACE"))
++        std::fprintf(stderr, "gd: lba %u\n", lba);
+     const Track* t = track_for(lba);
+     if (!t)
+         return false;
+diff --git a/engine/runtime/src/gdrom/sparse_disc.cpp b/engine/runtime/src/gdrom/sparse_disc.cpp
+new file mode 100644
+index 0000000..bb94619
+--- /dev/null
++++ b/engine/runtime/src/gdrom/sparse_disc.cpp
+@@ -0,0 +1,350 @@
++#include "dream/runtime/gdrom/sparse_disc.h"
++
++#include <algorithm>
++#include <cstring>
++#include <fstream>
++#include <sstream>
++
++#include "dream/runtime/gdrom/mod_disc.h"
++
++namespace dream::gdrom {
++namespace {
++
++constexpr std::uint32_t kSector = kUserBytes;
++
++bool safe_relative(const std::string& p) {
++    if (p.empty() || p[0] == '/' || p[0] == '\\')
++        return false;
++    if (p.find("..") != std::string::npos || p.find(':') != std::string::npos)
++        return false;
++    return true;
++}
++
++struct Extent {
++    std::uint32_t lba = 0, sectors = 0;
++};
++
++bool covered(const std::vector<Extent>& extents, std::uint32_t lba) {
++    auto it = std::upper_bound(extents.begin(), extents.end(), lba,
++                               [](std::uint32_t v, const Extent& e) { return v < e.lba; });
++    if (it == extents.begin())
++        return false;
++    --it;
++    return lba >= it->lba && lba < it->lba + it->sectors;
++}
++
++std::string lower_hex(std::uint32_t v) {
++    char buf[16];
++    std::snprintf(buf, sizeof buf, "%08x", v);
++    return buf;
++}
++
++}  // namespace
++
++// ---------------------------------------------------------------- install
++
++bool install_disc(Disc& disc, const std::filesystem::path& dir, std::string& error,
++                  std::string* log) {
++    std::vector<IsoEntry> entries;
++    if (!list_iso9660(disc, entries)) {
++        error = "the disc has no readable ISO9660 filesystem";
++        return false;
++    }
++    std::error_code ec;
++    std::filesystem::create_directories(dir, ec);
++    std::filesystem::create_directories(dir / "files", ec);
++    if (ec) {
++        error = "cannot create " + (dir / "files").string() + ": " + ec.message();
++        return false;
++    }
++
++    // File extents, for telling file data from metadata.
++    std::vector<Extent> extents;
++    for (const auto& e : entries)
++        if (!e.dir && e.size)
++            extents.push_back({e.lba, (e.size + kSector - 1) / kSector});
++    std::sort(extents.begin(), extents.end(),
++              [](const Extent& a, const Extent& b) { return a.lba < b.lba; });
++
++    std::ostringstream manifest;
++    manifest << "sparse-disc 1\n";
++    manifest << "type " << static_cast<unsigned>(disc.type()) << "\n";
++
++    const auto& tracks = disc.tracks();
++    std::uint64_t audio_bytes = 0;
++    {
++        std::FILE* audio = std::fopen((dir / "audio.bin").string().c_str(), "wb");
++        std::uint8_t raw[2352];
++        for (std::size_t i = 0; i < tracks.size(); ++i) {
++            const Track& t = tracks[i];
++            manifest << "track " << t.number << ' ' << t.lba << ' ' << t.sectors << ' '
++                     << t.sector_size << ' ' << (t.data ? "data" : "audio") << "\n";
++            if (t.data)
++                continue;
++            manifest << "audiooffset " << i << ' ' << audio_bytes << "\n";
++            if (!audio)
++                continue;
++            for (std::uint32_t s = 0; s < t.sectors; ++s) {
++                if (disc.read_raw(t.lba + s, raw))
++                    std::fwrite(raw, 1, 2352, audio);
++                else
++                    std::fwrite(std::vector<std::uint8_t>(2352).data(), 1, 2352, audio);
++                audio_bytes += 2352;
++            }
++        }
++        if (audio)
++            std::fclose(audio);
++    }
++
++    // Metadata: every non-zero data sector no file owns. Runs of contiguous sectors share one line.
++    {
++        std::FILE* meta = std::fopen((dir / "meta.bin").string().c_str(), "wb");
++        if (!meta) {
++            error = "cannot write meta.bin";
++            return false;
++        }
++        std::uint64_t meta_offset = 0;
++        std::vector<std::uint8_t> buf(kSector);
++        for (const Track& t : tracks) {
++            if (!t.data)
++                continue;
++            const std::uint32_t end = t.lba + t.sectors;
++            std::uint32_t s = t.lba;
++            while (s < end) {
++                if (covered(extents, s)) {
++                    ++s;
++                    continue;
++                }
++                std::uint32_t run_start = s;
++                std::vector<std::uint8_t> run;
++                while (s < end && !covered(extents, s)) {
++                    std::memset(buf.data(), 0, kSector);
++                    disc.read_user(s, buf.data());
++                    if (std::all_of(buf.begin(), buf.end(), [](std::uint8_t b) { return b == 0; }))
++                        break;  // zeros need no storage; the reader returns zeros for gaps
++                    run.insert(run.end(), buf.begin(), buf.end());
++                    ++s;
++                }
++                if (!run.empty()) {
++                    manifest << "meta " << run_start << ' ' << (run.size() / kSector) << ' '
++                             << meta_offset << "\n";
++                    std::fwrite(run.data(), 1, run.size(), meta);
++                    meta_offset += run.size();
++                }
++                if (s == run_start)
++                    ++s;  // a zero sector: skip it and carry on
++            }
++        }
++        std::fclose(meta);
++    }
++
++    // Files.
++    std::uint64_t file_bytes = 0;
++    for (const auto& e : entries) {
++        if (e.dir || e.size == 0)
++            continue;
++        std::string rel = e.path;
++        if (!safe_relative(rel)) {
++            error = "refusing an unsafe path: " + rel;
++            return false;
++        }
++        const std::filesystem::path out = dir / "files" / std::filesystem::path(rel);
++        std::filesystem::create_directories(out.parent_path(), ec);
++        std::FILE* f = std::fopen(out.string().c_str(), "wb");
++        if (!f) {
++            error = "cannot write " + out.string();
++            return false;
++        }
++        std::vector<std::uint8_t> buf(kSector);
++        std::uint32_t left = e.size;
++        std::uint32_t lba = e.lba;
++        while (left) {
++            std::memset(buf.data(), 0, kSector);
++            disc.read_user(lba, buf.data());
++            const std::uint32_t n = std::min<std::uint32_t>(kSector, left);
++            std::fwrite(buf.data(), 1, n, f);
++            left -= n;
++            ++lba;
++        }
++        std::fclose(f);
++        file_bytes += e.size;
++        manifest << "file " << e.lba << ' ' << e.size << ' ' << rel << "\n";
++    }
++
++    {
++        std::ofstream out(dir / "manifest.txt", std::ios::binary);
++        out << manifest.str();
++        if (!out) {
++            error = "cannot write manifest.txt";
++            return false;
++        }
++    }
++
++    if (log) {
++        std::error_code ec2;
++        const auto meta_size = std::filesystem::file_size(dir / "meta.bin", ec2);
++        std::ostringstream s;
++        s << "installed " << entries.size() << " entries, " << file_bytes << " bytes of files, "
++          << (ec2 ? 0 : meta_size) << " bytes of metadata, " << audio_bytes << " bytes of audio";
++        *log = s.str();
++    }
++    return true;
++}
++
++// ---------------------------------------------------------------- reading
++
++SparseDisc::~SparseDisc() {
++    for (auto& f : files_)
++        if (f.handle)
++            std::fclose(f.handle);
++    if (audio_)
++        std::fclose(audio_);
++}
++
++bool SparseDisc::load(const std::filesystem::path& dir, std::string& error) {
++    dir_ = dir;
++    std::ifstream in(dir / "manifest.txt", std::ios::binary);
++    if (!in) {
++        error = "no manifest.txt in " + dir.string();
++        return false;
++    }
++    std::string line;
++    std::vector<std::pair<std::size_t, std::uint64_t>> audio_offsets;
++    bool header = false;
++    while (std::getline(in, line)) {
++        if (!line.empty() && line.back() == '\r')
++            line.pop_back();
++        std::istringstream ss(line);
++        std::string kind;
++        ss >> kind;
++        if (kind == "sparse-disc") {
++            header = true;
++        } else if (kind == "type") {
++            unsigned v = 0;
++            ss >> v;
++            type_ = static_cast<DiscType>(v);
++        } else if (kind == "track") {
++            Track t;
++            std::string mode;
++            ss >> t.number >> t.lba >> t.sectors >> t.sector_size >> mode;
++            t.data = mode == "data";
++            tracks_.push_back(t);
++        } else if (kind == "audiooffset") {
++            std::size_t idx = 0;
++            std::uint64_t off = 0;
++            ss >> idx >> off;
++            audio_offsets.push_back({idx, off});
++        } else if (kind == "meta") {
++            Range r;
++            ss >> r.lba >> r.sectors >> r.offset;
++            r.file = -1;
++            ranges_.push_back(r);
++        } else if (kind == "file") {
++            Range r;
++            std::string path;
++            ss >> r.lba >> r.size >> path;
++            r.sectors = (r.size + kSector - 1) / kSector;
++            r.file = static_cast<int>(files_.size());
++            files_.push_back({path, nullptr});
++            ranges_.push_back(r);
++        }
++    }
++    if (!header) {
++        error = "manifest.txt is not an installed-data manifest";
++        return false;
++    }
++    if (tracks_.empty()) {
++        error = "manifest.txt has no tracks";
++        return false;
++    }
++    std::sort(ranges_.begin(), ranges_.end(),
++              [](const Range& a, const Range& b) { return a.lba < b.lba; });
++    finish_tracks();
++    if (type_ == DiscType::CdRom && tracks_.size() > 2)
++        type_ = DiscType::GdRom;  // keep a sensible default if the line was missing
++
++    std::error_code ec;
++    const auto meta_path = dir / "meta.bin";
++    if (std::filesystem::exists(meta_path, ec)) {
++        const auto size = std::filesystem::file_size(meta_path, ec);
++        meta_.resize(static_cast<std::size_t>(size));
++        std::ifstream m(meta_path, std::ios::binary);
++        m.read(reinterpret_cast<char*>(meta_.data()), static_cast<std::streamsize>(meta_.size()));
++    }
++    audio_offsets_.assign(tracks_.size(), 0);
++    for (auto [idx, off] : audio_offsets)
++        if (idx < audio_offsets_.size())
++            audio_offsets_[idx] = off;
++    const auto audio_path = dir / "audio.bin";
++    if (std::filesystem::exists(audio_path, ec))
++        audio_ = std::fopen(audio_path.string().c_str(), "rb");
++    return true;
++}
++
++const SparseDisc::Range* SparseDisc::find(std::uint32_t lba) const {
++    auto it = std::upper_bound(ranges_.begin(), ranges_.end(), lba,
++                               [](std::uint32_t v, const Range& r) { return v < r.lba; });
++    if (it == ranges_.begin())
++        return nullptr;
++    --it;
++    if (lba >= it->lba && lba < it->lba + it->sectors)
++        return &*it;
++    return nullptr;
++}
++
++bool SparseDisc::sector_user(std::uint32_t lba, std::uint8_t out[kUserBytes]) {
++    std::memset(out, 0, kUserBytes);
++    const Range* r = find(lba);
++    if (!r)
++        return true;  // a gap reads as zeros
++    const std::uint64_t rel = static_cast<std::uint64_t>(lba - r->lba) * kUserBytes;
++    if (r->file < 0) {
++        if (r->offset + rel + kUserBytes <= meta_.size())
++            std::memcpy(out, meta_.data() + r->offset + rel, kUserBytes);
++        return true;
++    }
++    File& f = files_[static_cast<std::size_t>(r->file)];
++    if (!f.handle)
++        f.handle = std::fopen((dir_ / "files" / std::filesystem::path(f.path)).string().c_str(),
++                              "rb");
++    if (!f.handle || rel >= r->size)
++        return true;
++    const std::size_t n = static_cast<std::size_t>(std::min<std::uint64_t>(kUserBytes, r->size - rel));
++    std::fseek(f.handle, static_cast<long>(rel), SEEK_SET);
++    std::fread(out, 1, n, f.handle);
++    return true;
++}
++
++bool SparseDisc::read_raw(std::uint32_t lba, std::uint8_t* out) {
++    const Track* t = track_for(lba);
++    if (!t)
++        return false;
++    if (t->data) {
++        std::memset(out, 0, t->sector_size);
++        std::uint8_t user[kUserBytes];
++        sector_user(lba, user);
++        if (t->sector_size == kUserBytes)
++            std::memcpy(out, user, kUserBytes);
++        else
++            std::memcpy(out + 16, user, kUserBytes);  // mode 1: the user area starts at 16
++        return true;
++    }
++    if (!audio_)
++        return false;
++    const std::size_t idx = static_cast<std::size_t>(t - tracks_.data());
++    const std::uint64_t off = audio_offsets_[idx] +
++                              static_cast<std::uint64_t>(lba - t->lba) * 2352;
++    std::memset(out, 0, 2352);
++    std::fseek(audio_, static_cast<long>(off), SEEK_SET);
++    std::fread(out, 1, 2352, audio_);
++    return true;
++}
++
++std::unique_ptr<Disc> open_sparse(const std::filesystem::path& dir, std::string& error) {
++    auto disc = std::make_unique<SparseDisc>();
++    if (!disc->load(dir, error))
++        return nullptr;
++    return disc;
++}
++
++}  // namespace dream::gdrom
+diff --git a/engine/runtime/src/maple/maple.cpp b/engine/runtime/src/maple/maple.cpp
+index c1402c1..36cc6b2 100644
+--- a/engine/runtime/src/maple/maple.cpp
++++ b/engine/runtime/src/maple/maple.cpp
+@@ -2,6 +2,8 @@
+ 
+ #include <algorithm>
+ #include <cmath>
++#include <cstdio>
++#include <cstdlib>
+ #include <cstring>
+ #include <filesystem>
+ #include <fstream>
+@@ -191,6 +193,8 @@ Reply MemoryCard::handle(std::uint8_t command, const std::uint32_t* args, std::s
+             if (block >= kBlocks)
+                 return kFileError;
+             ++block_reads;
++            if (std::getenv("DREAM_VMU_TRACE"))
++                std::fprintf(stderr, "vmu: read block %u\n", block);
+             out.u32(kStorage);
+             out.u32(args[1]);  // the request word is echoed back unchanged
+             const std::uint8_t* p = flash_.data() + block * kBlockSize;
+@@ -219,6 +223,9 @@ Reply MemoryCard::handle(std::uint8_t command, const std::uint32_t* args, std::s
+                 return kFileError;
+             std::memcpy(flash_.data() + offset, args + 2, length);
+             ++block_writes;
++            if (std::getenv("DREAM_VMU_TRACE"))
++                std::fprintf(stderr, "vmu: write block %u (%zu bytes at %zu)\n", block, length,
++                             offset);
+             if (!save())
+                 return kFileError;
+             return kDeviceReply;
+diff --git a/src/core.cpp b/src/core.cpp
+index d827b60..1a54b18 100644
+--- a/src/core.cpp
++++ b/src/core.cpp
+@@ -366,7 +366,7 @@ public:
+                 args.push_back("--scale");
+                 args.push_back(std::to_string(std::clamp(g_settings.get_int("scale", 2), 1, 8)));
+             }
+-            if (!has_flag(args, "--vmu")) {
++            if (!has_flag(args, "--vmu") && !has_flag(args, "--vmu-dir")) {
+                 const std::string vmu = g_settings.get(
+                     "vmu", (default_config_dir(id) / "vmu_a1.bin").string());
+                 // The engine creates a missing card, but not the folder it lives in, which on a

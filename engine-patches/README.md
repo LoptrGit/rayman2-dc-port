@@ -1,0 +1,37 @@
+# 引擎改动补丁
+
+`engine-changes.patch` 是对 [dreamcomp](https://github.com/DreaXer/dreamcomp) 的改动，
+基于 **`rayman2` 分支的 `af722fb`**。
+
+## 应用
+
+```bat
+git clone -b rayman2 https://github.com/DreaXer/dreamcomp.git port/dreamcomp
+git -C port/dreamcomp checkout af722fb
+git -C port/dreamcomp apply ..\engine-patches\engine-changes.patch
+git -C port/dreamcomp submodule update --init --recursive
+```
+
+补丁**不包含** `engine/third_party/libchdr` 的子模块指针变化；应用后按需
+`git submodule update --init --recursive` 即可。
+
+## 改动一览
+
+| 文件 | 作用 |
+|---|---|
+| `engine/runtime/include/.../gdrom/sparse_disc.h`、`engine/runtime/src/gdrom/sparse_disc.cpp` | 新增：安装数据盘。`--install DIR` 遍历 ISO9660 写出 `manifest.txt` / `meta.bin` / `audio.bin` / `files/`；`--data DIR` 用 `SparseDisc` 把游戏按 FAD 的读取映射回这些文件，不再打开任何镜像 |
+| `engine/runtime/boot/boot_main.cpp` | `--install` / `--data` 接入；`--vmu` 可重复 + `--vmu-dir DIR`（多卡 A1–D1，有卡的口补手柄）；MinGW 可移植性修复（`<thread>`、`g_game_thread_cycles` 回退、默认按键文件保护） |
+| `engine/runtime/CMakeLists.txt` | 编译 `sparse_disc.cpp` |
+| `engine/render/src/vk/renderer.cpp` | bump 通道识别（TCW 像素格式 4）并默认跳过；纹理解码失败 120 帧后重试并记录日志 |
+| `engine/render/shaders/geometry.frag` | `DREAM_BUMP=1` 时的实验性 bump 光照（从法线贴图算高光） |
+| `engine/render/src/texture.cpp` | bump 贴图按 4444 正确解码（此前是常量色） |
+| `engine/render/include/.../texture_cache.h`、`engine/render/src/vk/texture_cache.cpp` | 纹理失败重试所需的缓存接口 |
+| `src/core.cpp`（dreamcomp 层） | 窗口模式在给了 `--vmu-dir` 时不再自动补默认卡 |
+| `cmake/DreamcompPort.cmake` | 仅在目标存在时拷贝 DLL，避免 MinGW 无渲染器构建失败 |
+
+## 验证记录
+
+- 无盘运行：安装 USA 光盘（932 个文件 / 966 MB / 元数据 940 KB / 音轨 1.17 MB），
+  把光盘目录改名后仍能启动并跑 60 秒，与有盘运行同为 3596 帧、0 未翻译 / 0 未映射
+- 多卡：两张卡同时挂载，游戏对两张都发起块读取，并在第二张上执行了跳跳包配置
+- bump：同一捕获帧对比，跳过 bump 与开启光照有 458,816 个像素差异，跳过版本恢复地形纹理

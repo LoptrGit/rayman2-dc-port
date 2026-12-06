@@ -1,0 +1,82 @@
+# Rayman 2: The Great Escape (Dreamcast) — PC 原生移植（静态重编译）
+
+把 Dreamcast 美版《Rayman 2: The Great Escape》（`17707N V1.003`，2000-02-22）的
+SH-4 机器码在**构建时**翻译成 C++，再和一套模拟的 Dreamcast 硬件（PowerVR2 / Vulkan、
+AICA 音频、GD-ROM、Maple 手柄与 VMU）一起链接成 Windows 原生程序。
+
+不是模拟器：游戏代码以本机代码运行；只有硬件行为是模拟的。
+
+> **本仓库不含任何游戏数据。** 你需要自己拥有正版游戏并由自己的光盘镜像构建。
+> 构建产物（exe）嵌入了翻译后的游戏代码，请勿分发。
+
+## 法律声明
+
+- 本仓库不包含：光盘镜像、`1ST_READ.BIN`、从光盘提取的任何资源、翻译生成的 `gen/` 代码、
+  存档卡、截图/抓帧、编译好的 exe/dll。
+- 《Rayman 2》版权归 Ubisoft Entertainment 所有；本项目与 Ubisoft、Sega 无关，
+  未获其授权或认可。
+- 你必须拥有该游戏的合法副本；请仅将其用于个人用途，并支持正版。
+- 本项目沿用上游的 **GPL-2.0**（见 `LICENSE`）。
+
+## 仓库结构
+
+| 路径 | 内容 |
+|---|---|
+| `port/` | 移植工程：游戏配置 `game/rayman2.toml`、钩子 `src/rayman2.cpp`、CMake、移植文档 |
+| `engine-patches/` | 对 dreamcomp 引擎的改动补丁（多卡 VMU、离线安装、bump 修复等）与说明 |
+| `docs/` | 项目计划、可行性评估、VMU 存档兼容设计、验收清单、M0 验证记录 |
+| `tools/` | VMU 卡检查/修复、录音分析等辅助脚本 |
+
+引擎本体不在本仓库：它是 [dreamcomp](https://github.com/DreaXer/dreamcomp)（GPL-2.0），
+按下面的步骤克隆并应用补丁。
+
+## 构建（Windows）
+
+前置：Visual Studio（clang-cl 或 MSVC）、CMake ≥ 3.24、Ninja、Python ≥ 3.10、Vulkan SDK。
+
+```bat
+:: 1. 取得引擎（rayoman2 分支，检出补丁基线）并应用本仓库的补丁
+git clone -b rayman2 https://github.com/DreaXer/dreamcomp.git port/dreamcomp
+git -C port/dreamcomp checkout af722fb
+git -C port/dreamcomp apply ..\engine-patches\engine-changes.patch
+
+:: 2. 检查工具链、拉取 SDL3 等依赖
+python port\dreamcomp\tools\dc.py doctor
+python port\dreamcomp\tools\dc.py deps
+
+:: 3. 用你自己的镜像做一次性设置（校验 boot 的 SHA-1，只提取 1ST_READ.BIN）
+python port\dreamcomp\tools\dc.py setup port --disc "D:\path\to\Rayman 2 (USA).cue"
+
+:: 4. 构建并运行
+python port\dreamcomp\tools\dc.py build port
+python port\dreamcomp\tools\dc.py run port --window
+```
+
+需要 Redump 的 cue + 3 轨（或 `.gdi` / `.chd`），版本必须是 USA `17707N V1.003`，
+`1ST_READ.BIN` 的 SHA-1 为 `0bee95a8c55d3b22f363c6ac35205540b2710c7d`。
+
+## 引擎补丁说明
+
+`engine-patches/engine-changes.patch` 基于 `DreaXer/dreamcomp` 的 `rayman2` 分支
+（`af722fb`），主要改动：
+
+- **多张 VMU 卡**：`--vmu` 可重复，新增 `--vmu-dir DIR`（目录内 `.bin` 按名排序挂到 A1–D1）
+- **离线安装**：`--install DIR` 把光盘解包为本地数据（清单 + 元数据扇区 + 文件 + 音轨），
+  `--data DIR` 之后完全不需要镜像，游戏仍按 FAD 读取
+- **bump 通道**：TCW 像素格式 4 正确解码为 4444；光照实现仍是近似，默认跳过该 pass
+  （`DREAM_BUMP=1` 启用实验版本）
+- **纹理失败重试**、**MinGW 可移植性修复**、**DLL 拷贝守卫**
+
+细节见 `engine-patches/README.md` 与引擎的 `docs/engine-changes.md`。
+
+## 当前状态
+
+- 已能启动、进标题、读档、进入关卡；22,778 帧连续运行 0 未翻译调用 / 0 未映射访问
+- 存档与实机 VMU 卡通用（128 KB 整卡镜像）
+- 已知问题：bump 光照为实验实现（默认关闭）；未做全流程通关验证
+
+## 致谢
+
+- [dreamcomp](https://github.com/DreaXer/dreamcomp) / dream-recomp：SH-4 → C++ 翻译器与硬件模拟
+- [TheGreatRecomp](https://github.com/DreaXer/TheGreatRecomp)：本移植的工程骨架
+- [Flycast](https://github.com/flyinghead/flycast)：PVR/VMU 行为参考

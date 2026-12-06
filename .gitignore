@@ -1,0 +1,39 @@
+# 任何形式的游戏数据都不进仓库
+*.cue
+*.gdi
+*.cdi
+*.chd
+*.iso
+*.bin
+*.BIN
+*.DAT
+*.PVR
+*.vmu
+*.vms
+*.vmi
+disc/
+extracted/
+gen/
+port/game/extracted/
+port/game/suggested.toml
+
+# 构建产物与机器本地状态
+build*/
+.dreamcomp/
+*.exe
+*.dll
+*.pdb
+*.obj
+*.lib
+*.a
+*.ppm
+
+# 抓帧与截图（游戏画面）
+capture-*
+screenshot-*
+
+# 本地杂项
+__pycache__/
+*.log
+CLAUDE.local.md
+.claude/settings.local.json
