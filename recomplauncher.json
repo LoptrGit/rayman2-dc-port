@@ -1,0 +1,59 @@
+{
+  "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
+  "format": 1,
+  "name": "Rayman 2: The Great Escape",
+  "repo": "LoptrGit/rayman2-dc-port",
+  "inputs": [
+    {
+      "id": "game",
+      "label": "Your Rayman 2 (USA) disc: .cue with its .bin tracks, .gdi, or .chd",
+      "help": "Redump USA 17707N V1.003 (2000-02-22). The installer checks the boot file and refuses any other copy.",
+      "formats": [
+        { "type": "file", "extensions": ["cue", "gdi", "chd"] }
+      ]
+    }
+  ],
+  "start": {
+    "program": ["rayman2-recomp.exe"],
+    "args": [
+      "--config", "{install}/rayman2.toml",
+      "--data", "{data}/installed",
+      "--vmu", "{data}/saves/rayman_a1.bin",
+      "--window"
+    ]
+  },
+  "prepare": {
+    "program": ["rayman2-recomp.exe"],
+    "label": "Unpacking your disc into the game's data folder",
+    "args": [
+      "--config", "{install}/rayman2.toml",
+      "--install", "{data}/installed",
+      "--disc", "{input:game}"
+    ],
+    "done": ["{data}/installed/manifest.txt"]
+  },
+  "saves": ["{data}/saves"],
+  "folders": {
+    "saves": [{ "path": "{data}/saves" }]
+  },
+  "settings": [
+    {
+      "id": "display",
+      "label": "Display",
+      "in": "args",
+      "help": "Alt+Enter switches between the two while playing.",
+      "choices": [
+        { "label": "Windowed", "args": [] },
+        { "label": "Fullscreen", "args": ["--fullscreen"] }
+      ]
+    }
+  ],
+  "actions": [
+    {
+      "id": "saves",
+      "label": "Save Folder",
+      "help": "The VMU memory card images the game writes.",
+      "open": "saves"
+    }
+  ]
+}

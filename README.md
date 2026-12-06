@@ -9,6 +9,8 @@ AICA 音频、GD-ROM、Maple 手柄与 VMU）一起链接成 Windows 原生程�
 > **本仓库不含任何游戏数据。** 你需要自己拥有正版游戏并由自己的光盘镜像构建。
 > 构建产物（exe）嵌入了翻译后的游戏代码，请勿分发。
 
+<a href="https://recomplauncher.com"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a>
+
 ## 关于这个项目
 
 - **上传者不懂 IT。** 这个项目——包括移植代码、文档，以及**这个仓库本身**（README、提交记录、
@@ -93,6 +95,12 @@ python port\dreamcomp\tools\dc.py run port --window
 
 按上面「构建（Windows）」走到最后一行 `dc.py run port --window` 即可。
 `--window` 是窗口模式，去掉就是全屏。
+
+### 用 RecompLauncher 安装
+
+[RecompLauncher](https://recomplauncher.com) 是开源的重新编译游戏启动器：一键安装、自动更新，
+设置也显示在启动器里。Release 里带了 `recomplauncher.json`，在启动器的游戏页选上你自己的镜像即可，
+它会自动解包到自己的数据目录，存档放在 `{data}/saves`。
 
 ### 操作
 
