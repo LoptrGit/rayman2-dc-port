@@ -26,7 +26,7 @@ git -C port/dreamcomp submodule update --init --recursive
 | `engine/render/shaders/geometry.frag` | `DREAM_BUMP=1` 时的实验性 bump 光照（从法线贴图算高光） |
 | `engine/render/src/texture.cpp` | bump 贴图按 4444 正确解码（此前是常量色） |
 | `engine/render/include/.../texture_cache.h`、`engine/render/src/vk/texture_cache.cpp` | 纹理失败重试所需的缓存接口 |
-| `src/core.cpp`（dreamcomp 层） | 窗口模式在给了 `--vmu-dir` 时不再自动补默认卡 |
+| `src/core.cpp`（dreamcomp 层） | 无参数双击 exe 时自动补 `--window` 和 `--data` / `--disc` / `--vmu`（用 exe 旁的 `data/`、`disc/`、`saves/`），不再依赖 `.cmd` 包装；窗口模式在给了 `--vmu-dir` 时不再自动补默认卡 |
 | `cmake/DreamcompPort.cmake` | 仅在目标存在时拷贝 DLL，避免 MinGW 无渲染器构建失败 |
 
 ## 验证记录

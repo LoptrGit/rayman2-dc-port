@@ -82,9 +82,11 @@ python port\dreamcomp\tools\dc.py run port --window
 1. 把镜像放进 `disc\` 目录（`.cue` 要连同 `.bin` 轨道一起放）。
 2. 双击 `安装数据.cmd`（或 `install-data.cmd`），等解包完成（约 950 MB，几分钟）。
 3. 装完可以把 `disc\` 里的镜像删掉。
-4. 以后双击 `启动游戏.cmd`（或 `play.cmd`）直接玩，不再读取任何镜像。
+4. 以后**直接双击 `rayman2-recomp.exe`** 就能玩 —— 它会自己找旁边的 `data\`、`disc\`、`saves\`。
 
-只想先试试，放好镜像后直接双击 `启动游戏.cmd`，它会用镜像运行。
+`启动游戏.cmd`（`play.cmd`）还是留着，作用一样，只是多了个中文入口。
+
+只想先试试，放好镜像后直接双击 `rayman2-recomp.exe`，它会用 `disc\` 里的镜像运行。
 
 > 本仓库的代码只有源码。编译好的便携包放在
 > [Releases](https://github.com/LoptrGit/rayman2-dc-port/releases/latest) 的 `v0.1` 附件里
