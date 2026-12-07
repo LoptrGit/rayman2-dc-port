@@ -14,10 +14,10 @@ index f61252c..fe83fc2 100644
        COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_RUNTIME_DLLS:${id}_boot>
                $<TARGET_FILE_DIR:${id}_boot>
 diff --git a/docs/engine-changes.md b/docs/engine-changes.md
-index c3a7035..502f22f 100644
+index c3a7035..692d75a 100644
 --- a/docs/engine-changes.md
 +++ b/docs/engine-changes.md
-@@ -97,6 +97,16 @@ then re-check every row below (a row whose change upstream absorbed is moved to
+@@ -97,6 +97,17 @@ then re-check every row below (a row whose change upstream absorbed is moved to
  | 2026-11-09 | `engine/render/src/interpolate.cpp` | Within a group of identical strips, `match_frames` assigns the nearest pairs first (sorted candidates; groups above 65536 candidate pairs keep the per-strip nearest pick) | Rayman 2 name entry: a letter turned into a third "A" took the next A's partner, which took the last one's, so the A's jumped (seen by the user). Scripted reproduction did not change the letter; confirmed gone by the user | not offered yet |
  | 2026-11-09 | `engine/runtime/boot/boot_main.cpp`, `engine/runtime/include/dream/runtime/hle/flash.h`, `engine/runtime/src/hle/flash.cpp` | `--language NAME` (english default, french, german, spanish, italian, japanese; `language_from_name`) sets the synthesised flash's language instead of hard-coded English; a loaded `--flash` keeps its own | Multi-language discs (Rayman 2 USA: En/Fr/De/Es/It) follow the console language; dreamcomp's `language` setting passes it. Checked: Rayman 2 menus in German with `--set language=german` | not offered yet |
  
@@ -30,6 +30,7 @@ index c3a7035..502f22f 100644
 +| 2026-12-06 | `engine/runtime/src/gdrom/sparse_disc.cpp`, `engine/runtime/include/dream/runtime/gdrom/sparse_disc.h`, `engine/runtime/boot/boot_main.cpp`, `engine/runtime/CMakeLists.txt` | `--install DIR` extracts the disc once (manifest, metadata sectors, audio, files) and `--data DIR` runs from that folder with no disc image: a `SparseDisc` maps the FADs the game still asks for onto the extracted files | Static recompilation embeds the code but not the assets, so the port needed the disc for ~1 GB of levels and textures. Verified: install of the USA disc (932 files, 966 MB, 940 KB metadata), then a 60 s run with the disc folder renamed away (0 untranslated, 0 unmapped, same frame count as with the image) | not offered yet |
 +
 +| 2026-12-06 | `engine/render/src/vk/renderer.cpp` | the bump pass is skipped by default; `DREAM_BUMP=1` turns the experimental lighting back on | the lighting mixed the vertex base colour with the texel normal and, in dark levels, replaced the textured terrain with flat wedges. Verified on a capture of the Sanctuary: skipping the pass restores the texture (mean abs diff 7.79 against the lighting version, 458816 pixels changed); the same capture with `DREAM_NO_MODVOL=1` changed only 556 pixels, so the wedges were not the shadow pass | not offered yet |
++| 2026-12-07 | `engine/runtime/boot/boot_main.cpp` | `--vmu` creates the card's folder when it does not exist yet, before writing a new card | a launcher passes `--vmu {data}/saves/card.bin` on a fresh install and the folder is the launcher's, not the game's: the first start failed with "cannot create a memory card". Verified by pointing `--vmu` at a missing folder: the folder and the 128 KB card are made and the game runs | not offered yet |
 +
  ## Upstreamed
  
@@ -187,7 +188,7 @@ index f5c2c39..e2154de 100644
    src/hle/bios.cpp
    src/maple/maple.cpp
 diff --git a/engine/runtime/boot/boot_main.cpp b/engine/runtime/boot/boot_main.cpp
-index 4888b5f..4fbba81 100644
+index 4888b5f..3be458e 100644
 --- a/engine/runtime/boot/boot_main.cpp
 +++ b/engine/runtime/boot/boot_main.cpp
 @@ -31,6 +31,7 @@
@@ -390,7 +391,22 @@ index 4888b5f..4fbba81 100644
          auto card = std::make_unique<dream::maple::MemoryCard>();
          switch (card->load(vmu)) {
              case dream::maple::CardStatus::Ok:
-@@ -2232,25 +2308,9 @@ int main(int argc, char** argv) {
+@@ -2213,6 +2289,14 @@ int main(int argc, char** argv) {
+                     return 2;
+                 }
+                 card->format();
++                // --vmu may name a card in a folder that does not exist yet (a launcher's data
++                // folder, {data}/saves/card.bin): make the folder, so a fresh install can save on
++                // its first run without the player creating directories by hand.
++                {
++                    std::error_code ec;
++                    std::filesystem::create_directories(std::filesystem::path(vmu).parent_path(),
++                                                        ec);
++                }
+                 if (!card->save_as(vmu)) {
+                     std::fprintf(stderr, "cannot create a memory card at %s\n", vmu.c_str());
+                     return 2;
+@@ -2232,25 +2316,9 @@ int main(int argc, char** argv) {
                  std::fprintf(stderr, "cannot read the memory card image %s\n", vmu.c_str());
                  return 2;
          }
@@ -418,7 +434,7 @@ index 4888b5f..4fbba81 100644
      auto sync_ports = [&](unsigned players) {
          for (unsigned port = 1; port < dream::maple::Bus::kPorts; ++port) {
              const bool want = port < players;
-@@ -2304,7 +2364,7 @@ int main(int argc, char** argv) {
+@@ -2304,7 +2372,7 @@ int main(int argc, char** argv) {
              const std::uint64_t f = sys.spg.frames();
              std::uint16_t held = 0;
              for (const auto& [start, bit] : scripted)
@@ -427,7 +443,7 @@ index 4888b5f..4fbba81 100644
                      held |= bit;
              pad_ptr->state.buttons = static_cast<std::uint16_t>(0xFFFFu & ~held);
          }
-@@ -3151,7 +3211,7 @@ int main(int argc, char** argv) {
+@@ -3151,7 +3219,7 @@ int main(int argc, char** argv) {
          }
      }
      const std::string text = report_text(sys, bios, pvr, stop, host_s, bytes, cfg.link_address,
@@ -436,7 +452,7 @@ index 4888b5f..4fbba81 100644
      std::fputs(text.c_str(), stdout);
      {
          const std::string rel = suggest_relocations(sys, bytes, cfg.link_address, cfg.load_address,
-@@ -3297,9 +3357,13 @@ LONG WINAPI on_crash(EXCEPTION_POINTERS* ep) {
+@@ -3297,9 +3365,13 @@ LONG WINAPI on_crash(EXCEPTION_POINTERS* ep) {
                       reinterpret_cast<void*>(r->ExceptionInformation[1]));
      std::fprintf(stderr, "\n");
      // The dump: where the bindings live, which every port has and the player can find.
