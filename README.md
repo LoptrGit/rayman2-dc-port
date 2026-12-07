@@ -64,6 +64,10 @@ python port\dreamcomp\tools\dc.py build port
 python port\dreamcomp\tools\dc.py run port --window
 ```
 
+构建产物是 `port\build\game\rayman2-recomp.exe`。把镜像放进 `port\disc\` 之后，
+**直接双击这个 exe 就能玩**：它会自己往上一两层找 `disc\`，并用同目录的 `saves\` 存卡。
+`dc.py run` 只是替你拼好参数，效果一样。
+
 需要 Redump 的 cue + 3 轨（或 `.gdi` / `.chd`），版本必须是 USA `17707N V1.003`，
 `1ST_READ.BIN` 的 SHA-1 为 `0bee95a8c55d3b22f363c6ac35205540b2710c7d`。
 

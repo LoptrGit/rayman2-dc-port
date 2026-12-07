@@ -932,7 +932,7 @@ index c1402c1..36cc6b2 100644
                  return kFileError;
              return kDeviceReply;
 diff --git a/src/core.cpp b/src/core.cpp
-index d827b60..6836433 100644
+index d827b60..f2011d1 100644
 --- a/src/core.cpp
 +++ b/src/core.cpp
 @@ -15,6 +15,7 @@
@@ -943,7 +943,7 @@ index d827b60..6836433 100644
  #include <mutex>
  #include <algorithm>
  #include <cmath>
-@@ -267,6 +268,75 @@ public:
+@@ -267,6 +268,88 @@ public:
                  }
              }
          }
@@ -958,36 +958,49 @@ index d827b60..6836433 100644
 +                std::error_code ec;
 +                return std::filesystem::exists(p, ec);
 +            };
++            // Beside the program first, then its parent folders: a build tree keeps the port's
++            // disc/ and data/ at its root, one or two levels above <build>/game/.
++            std::vector<std::filesystem::path> roots;
++            for (auto d = dir; !d.empty() && roots.size() < 3; d = d.parent_path()) {
++                if (!roots.empty() && roots.back() == d) break;
++                roots.push_back(d);
++            }
 +            if (!has_flag(args, "--window")) args.push_back("--window");
 +            if (!has_flag(args, "--data") && !has_flag(args, "--disc") &&
 +                !has_flag(args, "--install")) {
-+                if (exists(dir / "data" / "manifest.txt")) {
++                for (const auto& root : roots) {
++                    if (!exists(root / "data" / "manifest.txt")) continue;
 +                    args.push_back("--data");
-+                    args.push_back((dir / "data").string());
-+                } else {
++                    args.push_back((root / "data").string());
++                    break;
++                }
++                if (!has_flag(args, "--data")) {
 +                    bool found = false;
-+                    for (const char* want : {".cue", ".gdi", ".chd"}) {
-+                        std::error_code ec;
-+                        for (const auto& e : std::filesystem::directory_iterator(dir / "disc", ec)) {
-+                            if (!e.is_regular_file()) continue;
-+                            std::string ext = e.path().extension().string();
-+                            for (auto& c : ext)
-+                                c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-+                            if (ext != want) continue;
-+                            args.push_back("--disc");
-+                            args.push_back(e.path().string());
-+                            found = true;
-+                            break;
++                    for (const auto& root : roots) {
++                        for (const char* want : {".cue", ".gdi", ".chd"}) {
++                            std::error_code ec;
++                            for (const auto& e : std::filesystem::directory_iterator(root / "disc", ec)) {
++                                if (!e.is_regular_file()) continue;
++                                std::string ext = e.path().extension().string();
++                                for (auto& c : ext)
++                                    c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
++                                if (ext != want) continue;
++                                args.push_back("--disc");
++                                args.push_back(e.path().string());
++                                found = true;
++                                break;
++                            }
++                            if (found) break;
 +                        }
 +                        if (found) break;
 +                    }
 +                    if (!found) {
 +                        std::fprintf(stderr,
-+                                     "No game data found next to this program.\n"
-+                                     "  1. Put your disc image in the 'disc' folder\n"
-+                                     "     (.cue with its .bin tracks, .gdi or .chd).\n"
-+                                     "  2. Run install-data.cmd once.\n"
-+                                     "  3. Start this program again.\n");
++                                     "No game data found.\n"
++                                     "  Put your Rayman 2 (USA) disc image in a 'disc' folder beside\n"
++                                     "  this program (or one or two folders above it): .cue with its\n"
++                                     "  .bin tracks, .gdi or .chd. Packaged builds can run\n"
++                                     "  install-data.cmd once instead.\n");
 +#if defined(_WIN32)
 +                        std::fprintf(stderr, "\nPress Enter to close...");
 +                        std::fflush(stderr);
@@ -1019,7 +1032,7 @@ index d827b60..6836433 100644
          // The launcher runs before anything is derived from the settings: Start saves the
          // player's choices, and everything below builds the engine's flags from them.
          if (!shot.empty() || (play && !no_launcher))
-@@ -366,7 +436,7 @@ public:
+@@ -366,7 +449,7 @@ public:
                  args.push_back("--scale");
                  args.push_back(std::to_string(std::clamp(g_settings.get_int("scale", 2), 1, 8)));
              }
