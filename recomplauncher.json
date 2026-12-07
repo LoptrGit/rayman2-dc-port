@@ -18,7 +18,7 @@
     "args": [
       "--config", "{install}/rayman2.toml",
       "--data", "{data}/installed",
-      "--vmu", "{data}/saves/rayman_a1.bin",
+      "--vmu", "{data}/rayman_a1.bin",
       "--window"
     ]
   },
@@ -32,10 +32,7 @@
     ],
     "done": ["{data}/installed/manifest.txt"]
   },
-  "saves": ["{data}/saves"],
-  "folders": {
-    "saves": [{ "path": "{data}/saves" }]
-  },
+  "saves": ["{data}/rayman_a1.bin"],
   "settings": [
     {
       "id": "display",
@@ -46,14 +43,6 @@
         { "label": "Windowed", "args": [] },
         { "label": "Fullscreen", "args": ["--fullscreen"] }
       ]
-    }
-  ],
-  "actions": [
-    {
-      "id": "saves",
-      "label": "Save Folder",
-      "help": "The VMU memory card images the game writes.",
-      "open": "saves"
     }
   ]
 }
