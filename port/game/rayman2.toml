@@ -61,3 +61,8 @@ extra = [0x0C01D532,
 # Resolution setter (the VIDEO menu) and boot reset: the port remembers the mode across starts.
 0x8C04C31E = "set_resolution@entry"
 0x8C04C3C0 = "boot_reset@entry"
+# Diagnostic (DREAM_TRACE_LOGO=1): entry/exit of the game's image display helper, so the boot
+# logos can be traced without editing generated code. No behaviour change.
+0x8C03A782 = "logo_display"
+0x8C0DBDA0 = "image_blit@entry"
+0x8C0399D8 = "loading_strip@entry"

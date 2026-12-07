@@ -28,9 +28,11 @@ git -C port/dreamcomp submodule update --init --recursive
 | `engine/render/include/.../texture_cache.h`、`engine/render/src/vk/texture_cache.cpp` | 纹理失败重试所需的缓存接口 |
 | `src/core.cpp`（dreamcomp 层） | 无参数双击 exe 时自动补 `--window` 和 `--data` / `--disc` / `--vmu`（用 exe 旁的 `data/`、`disc/`、`saves/`），不再依赖 `.cmd` 包装；窗口模式在给了 `--vmu-dir` 时不再自动补默认卡 |
 | `cmake/DreamcompPort.cmake` | 仅在目标存在时拷贝 DLL，避免 MinGW 无渲染器构建失败 |
+| `engine/render/src/framebuffer.cpp`、`engine/render/include/dream/render/framebuffer.h`、`engine/render/tests/test_framebuffer.cpp`、`engine/runtime/include/dream/runtime/mem/dc_memory.h`、`engine/runtime/boot/boot_main.cpp` | 帧缓冲按 32 位 VRAM 视图解码/写回；客人写过的显示缓冲保持为呈现源，直到渲染器再次画进同一缓冲。修复开机 Ubisoft logo、标题图、LOADING 条与螺旋过渡全黑 |
 
 ## 验证记录
 
+- 启动与过渡（0.22，2026-12-08）：默认窗口运行；第 48–246 帧显示 Ubi Soft logo 与标题图，第 1360 帧螺旋 + LOADING，1420 帧后加载画面。引擎单元测试 dream_render_tests 96/96、dream_runtime_tests 75/75。
 - 无盘运行：安装 USA 光盘（932 个文件 / 966 MB / 元数据 940 KB / 音轨 1.17 MB），
   把光盘目录改名后仍能启动并跑 60 秒，与有盘运行同为 3596 帧、0 未翻译 / 0 未映射
 - 多卡：两张卡同时挂载，游戏对两张都发起块读取，并在第二张上执行了跳跳包配置

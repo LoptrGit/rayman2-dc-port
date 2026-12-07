@@ -11,7 +11,7 @@
 | Phase | Entry gate | Exit criteria (visible behaviour) | Status |
 |---|---|---|---|
 | 00 Survey | disc present | identity, SDK, files recorded | done 2026-11-08 (`findings/phase-00.md`) |
-| 01 Boot | config builds | menus reachable; 0 untranslated / 0 unmapped over 1800 frames | in progress: 0 / 0 over 3000 frames with start@600,a@1500,a@2000; title screen complete and the VMU menu drawn over the waterfall (2026-11-09, after the TA buffer fix); Ubi Soft logo frames still black; gameplay reached 2026-11-09: 0 / 0 over 22000 frames (VMU menu, jump pack, main menu, New Game, intro cutscene, Rayman controlled in the prison-ship cell) |
+| 01 Boot | config builds | menus reachable; 0 untranslated / 0 unmapped over 1800 frames | in progress: 0 / 0 over 3000 frames with start@600,a@1500,a@2000; title screen complete and the VMU menu drawn over the waterfall (2026-11-09, after the TA buffer fix); boot logos, title vignette and the level-load spiral/`LOADING...` show since the framebuffer 32-bit-view fix (2026-12-08, `GAME-INTERNALS` "Framebuffer writes"); gameplay reached 2026-11-09: 0 / 0 over 22000 frames (VMU menu, jump pack, main menu, New Game, intro cutscene, Rayman controlled in the prison-ship cell) |
 | 02 Audio | 01 | music + effects audible | |
 | 03 Full play | 02 | complete playthrough, saves load | |
 | 04 Enhancements | 03 | per dc-enhance | |
@@ -33,3 +33,4 @@
 | 2026-11-09 | 214d790 + uncommitted | d6dfbb9 + playbook T28 | User, window, own VMU: the resolution saved with SAVE OPTIONS comes back at boot, 16:9 and 4:3 (GAME-INTERNALS "Saving") |
 | 2026-11-09 | 9760f20 + uncommitted | bd218fc + uncommitted (language setting) | User, launcher: Language row (default = Windows language, French here) and the game in the chosen language; Claude, shots: the renamed resolution label in all five languages (GAME-INTERNALS "Texts") |
 | 2026-11-09 | uncommitted | — | User, window: logos keep their shape while the window is reshaped; the resolution is remembered across starts (title screen in 16:9 before the VMU menu) |
+| 2026-12-08 | uncommitted | uncommitted | Claude, default window run on the USA disc: frame 48-246 shows the Ubi Soft logo then the Rayman 2 title image; the attract demo's level load at frame 1368 shows the title spiral + `LOADING...` (1360) and the loading screen (1420+), then the scene. Locally built only; not committed, not released. Engine: `dream_render_tests` 96/96, `dream_runtime_tests` 75/75 |

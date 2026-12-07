@@ -2,6 +2,8 @@
 // docs/GAME-INTERNALS.md.
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
 #include <string>
 #include <unordered_map>
 
@@ -197,6 +199,58 @@ DC_HOOK_ENTRY(set_resolution) {  // fn_0c04c31e(mode)
 
 DC_HOOK_ENTRY(boot_reset) {  // fn_0c04c3c0: volumes 127, mode 4:3
     g_boot_reset = true;
+    return false;
+}
+
+// Diagnostic (DREAM_TRACE_LOGO=1): fn_0c03a782 loads an image and, when its second argument is
+// non-zero, displays it. Its return value says whether the display ran, which is how the boot
+// logo path can be traced without editing generated code. No behaviour change.
+namespace {
+char g_logo_file[96];
+}  // namespace
+
+DC_HOOK_ENTRY(logo_display) {
+    if (!std::getenv("DREAM_TRACE_LOGO"))
+        return false;
+    unsigned i = 0;
+    for (; i + 1 < sizeof g_logo_file; ++i) {
+        const char ch = static_cast<char>(m.read8(c.r[4] + i));
+        if (!ch)
+            break;
+        g_logo_file[i] = ch;
+    }
+    g_logo_file[i] = '\0';
+    std::fprintf(stderr, "logo: entry '%s' mode %u frame %llu\n", g_logo_file, c.r[5],
+                 static_cast<unsigned long long>(c.cycles / 3333333ull));
+    return false;
+}
+
+DC_HOOK_EXIT(logo_display) {
+    if (std::getenv("DREAM_TRACE_LOGO"))
+        std::fprintf(stderr, "logo: exit '%s' -> %u frame %llu\n", g_logo_file, c.r[0],
+                     static_cast<unsigned long long>(c.cycles / 3333333ull));
+}
+
+// Diagnostic (DREAM_TRACE_LOGO=1): the helper fn_0c03a782 ends its display path with, taking the
+// image pointer and size and writing it into video memory. Logging the call says whether that
+// path ran at all (an exit hook on the caller is skipped by its non-local return).
+DC_HOOK_ENTRY(image_blit) {
+    // Only the call fn_0c03a782 makes (its return address is 0x0c03a890); the helper is also used
+    // for small parameter-buffer writes thousands of times a frame.
+    if (c.pr != 0x0C03A890 || !std::getenv("DREAM_TRACE_LOGO"))
+        return false;
+    std::fprintf(stderr, "blit: pr %08x image %08x size %u frame %llu\n", c.pr, c.r[4], c.r[6],
+                 static_cast<unsigned long long>(c.cycles / 3333333ull));
+    std::fflush(stderr);
+    return false;
+}
+
+// Diagnostic (DREAM_TRACE_LOADSTRIP=1): the routine that copies the LOADING strip into both
+// framebuffers, so the level-load transition can be timed without editing generated code.
+DC_HOOK_ENTRY(loading_strip) {
+    if (std::getenv("DREAM_TRACE_LOADSTRIP"))
+        std::fprintf(stderr, "loading strip: caller %08x frame %llu\n", c.pr,
+                     static_cast<unsigned long long>(c.cycles / 3333333ull));
     return false;
 }
 

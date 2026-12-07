@@ -14,10 +14,10 @@ index f61252c..fe83fc2 100644
        COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_RUNTIME_DLLS:${id}_boot>
                $<TARGET_FILE_DIR:${id}_boot>
 diff --git a/docs/engine-changes.md b/docs/engine-changes.md
-index c3a7035..692d75a 100644
+index c3a7035..a6ced6f 100644
 --- a/docs/engine-changes.md
 +++ b/docs/engine-changes.md
-@@ -97,6 +97,17 @@ then re-check every row below (a row whose change upstream absorbed is moved to
+@@ -97,6 +97,21 @@ then re-check every row below (a row whose change upstream absorbed is moved to
  | 2026-11-09 | `engine/render/src/interpolate.cpp` | Within a group of identical strips, `match_frames` assigns the nearest pairs first (sorted candidates; groups above 65536 candidate pairs keep the per-strip nearest pick) | Rayman 2 name entry: a letter turned into a third "A" took the next A's partner, which took the last one's, so the A's jumped (seen by the user). Scripted reproduction did not change the letter; confirmed gone by the user | not offered yet |
  | 2026-11-09 | `engine/runtime/boot/boot_main.cpp`, `engine/runtime/include/dream/runtime/hle/flash.h`, `engine/runtime/src/hle/flash.cpp` | `--language NAME` (english default, french, german, spanish, italian, japanese; `language_from_name`) sets the synthesised flash's language instead of hard-coded English; a loaded `--flash` keeps its own | Multi-language discs (Rayman 2 USA: En/Fr/De/Es/It) follow the console language; dreamcomp's `language` setting passes it. Checked: Rayman 2 menus in German with `--set language=german` | not offered yet |
  
@@ -32,9 +32,31 @@ index c3a7035..692d75a 100644
 +| 2026-12-06 | `engine/render/src/vk/renderer.cpp` | the bump pass is skipped by default; `DREAM_BUMP=1` turns the experimental lighting back on | the lighting mixed the vertex base colour with the texel normal and, in dark levels, replaced the textured terrain with flat wedges. Verified on a capture of the Sanctuary: skipping the pass restores the texture (mean abs diff 7.79 against the lighting version, 458816 pixels changed); the same capture with `DREAM_NO_MODVOL=1` changed only 556 pixels, so the wedges were not the shadow pass | not offered yet |
 +| 2026-12-07 | `engine/runtime/boot/boot_main.cpp` | `--vmu` creates the card's folder when it does not exist yet, before writing a new card | a launcher passes `--vmu {data}/saves/card.bin` on a fresh install and the folder is the launcher's, not the game's: the first start failed with "cannot create a memory card". Verified by pointing `--vmu` at a missing folder: the folder and the 128 KB card are made and the game runs | not offered yet |
 +
++| 2026-12-08 | `engine/render/src/framebuffer.cpp`, `engine/render/include/dream/render/framebuffer.h`, `engine/render/tests/test_framebuffer.cpp`, `engine/runtime/include/dream/runtime/mem/dc_memory.h`, `engine/runtime/boot/boot_main.cpp` | Framebuffer addresses are resolved through the 32-bit view of video memory (`DcMemory::vram_map32`) when decoding, encoding and testing whether the guest wrote the displayed buffer; a guest-written display buffer stays the presentation source until the renderer draws into that same buffer | Sega's PVR register description names FB_R_SOF1/FB_W_SOF1 "in 32-bit units" and Flycast reads every framebuffer pixel through `pvr_map32`. Rayman 2 blits its boot logos, title image, loading strip and the spiral transition into `0xA50AA000` (the 32-bit view), so decoding at the raw 64-bit-view offset produced black; switching to video memory only on the blit frame also reverted to the stale rendered image on the next vblank. Verified on the USA disc: frame 48-246 shows the Ubi Soft logo and the title image, frame 1360 the spiral + `LOADING...`, 1420+ the loading screen, then the attract scene; `dream_render_tests` 96/96 and `dream_runtime_tests` 75/75 | not offered yet |
++
++| 2026-12-08 | `engine/runtime/src/hle/bios.cpp`, `engine/runtime/boot/boot_main.cpp`, `engine/runtime/include/dream/runtime/mem/dc_memory.h` | Diagnostics: `DREAM_GD_READ_TRACE` (one line per read the drive actually starts, with frame and cycle), `DREAM_GD_STACK` (a read's caller chain from the guest stack), `DREAM_TRACE_FBWRITE` (which frames wrote the display buffer and the dirty linear span) and `DREAM_NO_GUEST_FRAMEBUFFER` (the pre-fix presentation, for A/B) | The GD command log counts command-register rewrites while a read is in flight, which made the boot look like 2366 single-sector reads; the accepted-read trace shows 377 reads / 4482 sectors over 8 s and names the files. The stack trace names the game function that asked for a file without editing generated code | not offered yet |
++
  ## Upstreamed
  
  None yet.
+diff --git a/engine/render/include/dream/render/framebuffer.h b/engine/render/include/dream/render/framebuffer.h
+index 128e51f..5496414 100644
+--- a/engine/render/include/dream/render/framebuffer.h
++++ b/engine/render/include/dream/render/framebuffer.h
+@@ -50,6 +50,13 @@ bool describe_framebuffer(const std::uint32_t* pvr_regs, FramebufferInfo& out);
+ bool describe_write_framebuffer(const std::uint32_t* pvr_regs, std::uint32_t width,
+                                 std::uint32_t height, FramebufferInfo& out);
+ 
++// Bytes a pixel occupies in video memory for this format.
++std::uint32_t framebuffer_bytes_per_pixel(FramebufferFormat format) noexcept;
++
++// Bytes from `address` to the end of the last row, including the row modulus. This is the span of
++// video memory the display hardware reads (and a title's own pixel writes land in).
++std::uint32_t framebuffer_span_bytes(const FramebufferInfo& info) noexcept;
++
+ // Decodes into `out` as RGBA8888, `width * height` pixels, row 0 at the top. Returns false when
+ // the framebuffer would read outside video memory.
+ bool decode_framebuffer(const FramebufferInfo& info, const std::uint8_t* vram,
 diff --git a/engine/render/include/dream/render/vk/texture_cache.h b/engine/render/include/dream/render/vk/texture_cache.h
 index 202f82e..3c2c05e 100644
 --- a/engine/render/include/dream/render/vk/texture_cache.h
@@ -80,6 +102,216 @@ index 6437bc0..26f8d53 100644
          colour.rgb += offset_colour.rgb;
  
      // Fog after the colour is complete (Flycast shaders.cpp, after colorClamp).
+diff --git a/engine/render/src/framebuffer.cpp b/engine/render/src/framebuffer.cpp
+index f79cf3c..1deb9f6 100644
+--- a/engine/render/src/framebuffer.cpp
++++ b/engine/render/src/framebuffer.cpp
+@@ -5,6 +5,8 @@
+ #include <cstdio>
+ #include <cstring>
+ 
++#include "dream/runtime/mem/dc_memory.h"
++
+ namespace dream::render {
+ 
+ namespace {
+@@ -13,6 +15,16 @@ using u8 = std::uint8_t;
+ using u16 = std::uint16_t;
+ using u32 = std::uint32_t;
+ 
++// A framebuffer register names its address in the 32-bit view of video memory (Sega's PVR
++// register description: "starting address, in 32-bit units"), while the runtime's `vram` array
++// is the 64-bit linear view. Every pixel therefore goes through the same interleave the CPU sees
++// when it writes the frame; Flycast reads a framebuffer through pvr_map32 for exactly this
++// reason. `DcMemory::vram_map32` keeps the low address bits, so masking to the access size is all
++// the alignment a pixel needs.
++std::size_t fb_linear(u32 address32, unsigned size) noexcept {
++    return mem::DcMemory::vram_map32(address32) & ~(size - 1u);
++}
++
+ // PVR register offsets from 0x005F8000, as 32-bit words.
+ constexpr std::size_t kFbRCtrl = 0x044 / 4;
+ constexpr std::size_t kFbWCtrl = 0x048 / 4;
+@@ -59,7 +71,15 @@ u16 read16(const u8* p) {
+     return v;
+ }
+ 
+-unsigned bytes_per_pixel(FramebufferFormat f) {
++u32 read32(const u8* p) {
++    u32 v;
++    std::memcpy(&v, p, 4);
++    return v;
++}
++
++}  // namespace
++
++std::uint32_t framebuffer_bytes_per_pixel(FramebufferFormat f) noexcept {
+     switch (f) {
+         case FramebufferFormat::Rgb555:
+         case FramebufferFormat::Rgb565:
+@@ -72,7 +92,10 @@ unsigned bytes_per_pixel(FramebufferFormat f) {
+     }
+ }
+ 
+-}  // namespace
++std::uint32_t framebuffer_span_bytes(const FramebufferInfo& info) noexcept {
++    return (info.width + info.modulus) * info.height *
++           framebuffer_bytes_per_pixel(info.format);
++}
+ 
+ std::string FramebufferInfo::describe() const {
+     static const char* kNames[5] = {"RGB555", "RGB565", "RGB888", "ARGB8888", "ARGB4444"};
+@@ -122,7 +145,7 @@ bool describe_framebuffer(const std::uint32_t* pvr_regs, FramebufferInfo& out) {
+ 
+ bool decode_framebuffer(const FramebufferInfo& info, const std::uint8_t* vram,
+                         std::size_t vram_size, std::vector<std::uint32_t>& out) {
+-    const unsigned bpp = bytes_per_pixel(info.format);
++    const unsigned bpp = framebuffer_bytes_per_pixel(info.format);
+     const std::size_t needed = static_cast<std::size_t>(info.address) +
+                                static_cast<std::size_t>(info.height) *
+                                    (static_cast<std::size_t>(info.width) + info.modulus) * bpp;
+@@ -133,37 +156,63 @@ bool decode_framebuffer(const FramebufferInfo& info, const std::uint8_t* vram,
+     // A 16-bit channel widened to eight bits gets its low bits from the concat field rather than
+     // from the channel itself, which is what the hardware does.
+     const u32 concat = info.concat;
+-    std::size_t at = info.address;
++    u32 at = info.address;
++    u32 packed = info.address;
+     std::size_t dst = 0;
+     for (u32 y = 0; y < info.height; ++y) {
++        if (info.format == FramebufferFormat::Rgb888) {
++            // Four 24-bit pixels share three 32-bit words (Flycast's ReadFramebuffer, fbde_888).
++            for (u32 x = 0; x < info.width; x += 4) {
++                const u32 w0 = read32(vram + fb_linear(packed, 4));
++                packed += 4;
++                out[dst++] = pack_rgba((w0 >> 16) & 0xFFu, (w0 >> 8) & 0xFFu, w0 & 0xFFu, 255u);
++                if (x + 1 >= info.width)
++                    break;
++                const u32 w1 = read32(vram + fb_linear(packed, 4));
++                packed += 4;
++                out[dst++] = pack_rgba((w1 >> 8) & 0xFFu, w1 & 0xFFu, (w0 >> 24) & 0xFFu, 255u);
++                if (x + 2 >= info.width)
++                    break;
++                const u32 w2 = read32(vram + fb_linear(packed, 4));
++                packed += 4;
++                out[dst++] = pack_rgba(w2 & 0xFFu, (w1 >> 24) & 0xFFu, (w1 >> 16) & 0xFFu, 255u);
++                if (x + 3 >= info.width)
++                    break;
++                out[dst++] = pack_rgba((w2 >> 24) & 0xFFu, (w2 >> 16) & 0xFFu, (w2 >> 8) & 0xFFu,
++                                       255u);
++            }
++            packed += static_cast<u32>(info.modulus) * bpp;
++            continue;
++        }
+         for (u32 x = 0; x < info.width; ++x, at += bpp) {
+             switch (info.format) {
+                 case FramebufferFormat::Rgb555: {
+-                    const u16 p = read16(vram + at);
++                    const u16 p = read16(vram + fb_linear(at, 2));
+                     out[dst++] = pack_rgba((((p >> 10) & 0x1Fu) << 3) | concat,
+                                            (((p >> 5) & 0x1Fu) << 3) | concat,
+                                            ((p & 0x1Fu) << 3) | concat, 255u);
+                     break;
+                 }
+                 case FramebufferFormat::Rgb565: {
+-                    const u16 p = read16(vram + at);
++                    const u16 p = read16(vram + fb_linear(at, 2));
+                     out[dst++] = pack_rgba((((p >> 11) & 0x1Fu) << 3) | concat,
+                                            (((p >> 5) & 0x3Fu) << 2) | (concat >> 1),
+                                            ((p & 0x1Fu) << 3) | concat, 255u);
+                     break;
+                 }
+                 case FramebufferFormat::Argb4444: {
+-                    const u16 p = read16(vram + at);
++                    const u16 p = read16(vram + fb_linear(at, 2));
+                     const u32 r = (p >> 8) & 0xFu, g = (p >> 4) & 0xFu, b = p & 0xFu;
+                     out[dst++] = pack_rgba(r * 17u, g * 17u, b * 17u, 255u);
+                     break;
+                 }
+                 case FramebufferFormat::Rgb888:
+-                    out[dst++] = pack_rgba(vram[at + 2], vram[at + 1], vram[at], 255u);
+-                    break;
+-                case FramebufferFormat::Argb8888:
+-                    out[dst++] = pack_rgba(vram[at + 2], vram[at + 1], vram[at], 255u);
++                    break;  // handled above
++                case FramebufferFormat::Argb8888: {
++                    const u8* p = vram + fb_linear(at, 4);
++                    out[dst++] = pack_rgba(p[2], p[1], p[0], 255u);
+                     break;
++                }
+             }
+         }
+         at += static_cast<std::size_t>(info.modulus) * bpp;
+@@ -211,7 +260,7 @@ bool describe_write_framebuffer(const std::uint32_t* pvr_regs, std::uint32_t wid
+     // the rows are packed, which is what a title that renders straight to the display buffer
+     // leaves it at.
+     const u32 stride_bytes = (pvr_regs[kFbWLineStride] & 0x1FFu) * 8u;
+-    const unsigned bpp = bytes_per_pixel(out.format);
++    const unsigned bpp = framebuffer_bytes_per_pixel(out.format);
+     const u32 row_pixels = stride_bytes / bpp;
+     out.modulus = row_pixels > width ? row_pixels - width : 0u;
+     return true;
+@@ -227,7 +276,7 @@ RenderTarget describe_render_target(const std::uint32_t* pvr_regs) {
+ bool encode_framebuffer(const FramebufferInfo& info, const std::uint32_t* rgba,
+                         std::uint32_t src_width, std::uint32_t src_height, std::uint8_t* vram,
+                         std::size_t vram_size) {
+-    const unsigned bpp = bytes_per_pixel(info.format);
++    const unsigned bpp = framebuffer_bytes_per_pixel(info.format);
+     const std::size_t needed = static_cast<std::size_t>(info.address) +
+                                static_cast<std::size_t>(info.height) *
+                                    (static_cast<std::size_t>(info.width) + info.modulus) * bpp;
+@@ -246,31 +295,39 @@ bool encode_framebuffer(const FramebufferInfo& info, const std::uint32_t* rgba,
+             switch (info.format) {
+                 case FramebufferFormat::Rgb555: {
+                     const u16 v = static_cast<u16>(((r >> 3) << 10) | ((g >> 3) << 5) | (b >> 3));
+-                    std::memcpy(vram + at, &v, 2);
++                    std::memcpy(vram + fb_linear(static_cast<u32>(at), 2), &v, 2);
+                     break;
+                 }
+                 case FramebufferFormat::Rgb565: {
+                     const u16 v = static_cast<u16>(((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3));
+-                    std::memcpy(vram + at, &v, 2);
++                    std::memcpy(vram + fb_linear(static_cast<u32>(at), 2), &v, 2);
+                     break;
+                 }
+                 case FramebufferFormat::Argb4444: {
+                     const u16 v =
+                         static_cast<u16>(0xF000u | ((r >> 4) << 8) | ((g >> 4) << 4) | (b >> 4));
+-                    std::memcpy(vram + at, &v, 2);
++                    std::memcpy(vram + fb_linear(static_cast<u32>(at), 2), &v, 2);
+                     break;
+                 }
+-                case FramebufferFormat::Rgb888:
+-                    vram[at] = static_cast<u8>(b);
+-                    vram[at + 1] = static_cast<u8>(g);
+-                    vram[at + 2] = static_cast<u8>(r);
++                case FramebufferFormat::Rgb888: {
++                    // The hardware's framebuffer is written in 32-bit units; three bytes of a
++                    // word are one pixel and the fourth starts the next (Flycast's
++                    // FBLineWriter888).
++                    const u32 a32 = static_cast<u32>(at);
++                    vram[fb_linear(a32, 1)] = static_cast<u8>(b);
++                    vram[fb_linear(a32 + 1, 1)] = static_cast<u8>(g);
++                    vram[fb_linear(a32 + 2, 1)] = static_cast<u8>(r);
+                     break;
+-                case FramebufferFormat::Argb8888:
+-                    vram[at] = static_cast<u8>(b);
+-                    vram[at + 1] = static_cast<u8>(g);
+-                    vram[at + 2] = static_cast<u8>(r);
+-                    vram[at + 3] = 0xFF;
++                }
++                case FramebufferFormat::Argb8888: {
++                    const u32 a32 = static_cast<u32>(at);
++                    const std::size_t lin = fb_linear(a32, 4);
++                    vram[lin] = static_cast<u8>(b);
++                    vram[lin + 1] = static_cast<u8>(g);
++                    vram[lin + 2] = static_cast<u8>(r);
++                    vram[lin + 3] = 0xFF;
+                     break;
++                }
+             }
+         }
+         at += static_cast<std::size_t>(info.modulus) * bpp;
 diff --git a/engine/render/src/texture.cpp b/engine/render/src/texture.cpp
 index 95f1beb..62e047a 100644
 --- a/engine/render/src/texture.cpp
@@ -100,10 +332,10 @@ index 95f1beb..62e047a 100644
              return 0;
      }
 diff --git a/engine/render/src/vk/renderer.cpp b/engine/render/src/vk/renderer.cpp
-index 4c03034..4fbf9eb 100644
+index 4c03034..0f798fe 100644
 --- a/engine/render/src/vk/renderer.cpp
 +++ b/engine/render/src/vk/renderer.cpp
-@@ -513,6 +513,16 @@ void Renderer::draw(VkCommandBuffer cmd, const Frame& frame, const FrameGeometry
+@@ -513,6 +513,12 @@ void Renderer::draw(VkCommandBuffer cmd, const Frame& frame, const FrameGeometry
              bound = VK_NULL_HANDLE;
          }
          const Polygon& p = *item.poly;
@@ -111,16 +343,12 @@ index 4c03034..4fbf9eb 100644
 +        // offset colour as the light (Flycast shaders.cpp), instead of drawing the normals as
 +        // colour. The fragment shader does the work; this only tells it which pass this is.
 +        const bool bump = pcw_texture(p.pcw) && ((p.tcw >> 27) & 7u) == 4u;
-+        // The lighting path below is still an approximation: in dark levels its base colour
-+        // replaces the terrain instead of adding a highlight, which shows as flat wedges. The
-+        // opaque pass already drew the real texture, so skip the bump pass by default and keep
-+        // the experimental lighting behind DREAM_BUMP=1.
 +        if (bump && !std::getenv("DREAM_BUMP"))
 +            continue;
          PipelineKey key{};
          key.depth_mode = isp_depth_mode(p.isp) & 7u;
          // As Flycast (pipeline.cpp): punch-through always GREATER_EQUAL with depth writes;
-@@ -547,6 +557,8 @@ void Renderer::draw(VkCommandBuffer cmd, const Frame& frame, const FrameGeometry
+@@ -547,6 +553,8 @@ void Renderer::draw(VkCommandBuffer cmd, const Frame& frame, const FrameGeometry
          push.mode = 0;
          if (set) {
              push.mode = static_cast<std::int32_t>(tsp_shading_instruction(p.tsp)) | 4;
@@ -175,6 +403,47 @@ index 913c441..a02f927 100644
              entries_.emplace(key, std::move(e));
              return VK_NULL_HANDLE;
          }
+diff --git a/engine/render/tests/test_framebuffer.cpp b/engine/render/tests/test_framebuffer.cpp
+index e38e63e..a75ba21 100644
+--- a/engine/render/tests/test_framebuffer.cpp
++++ b/engine/render/tests/test_framebuffer.cpp
+@@ -5,6 +5,7 @@
+ #include <vector>
+ 
+ #include "dream/render/framebuffer.h"
++#include "dream/runtime/mem/dc_memory.h"
+ 
+ #include "doctest.h"
+ 
+@@ -36,7 +37,14 @@ struct Regs {
+     }
+ };
+ 
+-void put16(std::vector<std::uint8_t>& v, std::size_t at, std::uint16_t value) {
++// Framebuffer addresses are named in the 32-bit view of video memory (Sega's PVR register
++// description), so the test data goes in the same way a title's CPU blit puts it there.
++void put8(std::vector<std::uint8_t>& v, u32 address32, std::uint8_t value) {
++    v[dream::mem::DcMemory::vram_map32(address32)] = value;
++}
++
++void put16(std::vector<std::uint8_t>& v, u32 address32, std::uint16_t value) {
++    const std::size_t at = dream::mem::DcMemory::vram_map32(address32) & ~std::size_t{1};
+     v[at] = static_cast<std::uint8_t>(value);
+     v[at + 1] = static_cast<std::uint8_t>(value >> 8);
+ }
+@@ -135,9 +143,9 @@ TEST_CASE("framebuffer: 24- and 32-bit formats decode") {
+     r.control(2);
+     FramebufferInfo info;
+     REQUIRE(describe_framebuffer(r.words.data(), info));
+-    vram[0] = 0x10;  // b
+-    vram[1] = 0x20;  // g
+-    vram[2] = 0x30;  // r
++    put8(vram, 0, 0x10);  // b
++    put8(vram, 1, 0x20);  // g
++    put8(vram, 2, 0x30);  // r
+     std::vector<u32> pixels;
+     REQUIRE(decode_framebuffer(info, vram.data(), vram.size(), pixels));
+     CHECK((pixels[0] & 0xFFu) == 0x30u);
 diff --git a/engine/runtime/CMakeLists.txt b/engine/runtime/CMakeLists.txt
 index f5c2c39..e2154de 100644
 --- a/engine/runtime/CMakeLists.txt
@@ -188,7 +457,7 @@ index f5c2c39..e2154de 100644
    src/hle/bios.cpp
    src/maple/maple.cpp
 diff --git a/engine/runtime/boot/boot_main.cpp b/engine/runtime/boot/boot_main.cpp
-index 4888b5f..3be458e 100644
+index 4888b5f..e84737c 100644
 --- a/engine/runtime/boot/boot_main.cpp
 +++ b/engine/runtime/boot/boot_main.cpp
 @@ -31,6 +31,7 @@
@@ -220,7 +489,86 @@ index 4888b5f..3be458e 100644
  #ifdef DREAM_WITH_RENDERER
  // The windowed mode (WP2.3 step 6). Nothing here is constructed without --window, so the default
  // run stays exactly as headless as it was, which is what CI builds and what the emitter's
-@@ -1175,7 +1183,8 @@ std::string report_text(dream::System& sys, dream::hle::Bios& bios, const dream:
+@@ -502,6 +510,10 @@ struct Live {
+         }
+         write_back();
+         ++rendered;
++        // A render into the buffer the guest wrote (the one being scanned out) replaces its
++        // pixels from the renderer's point of view; the next vblank shows the rendered image.
++        if (guest_display && target_address == guest_display_address)
++            guest_display = false;
+     }
+ 
+     // True for a buffer the renderer has drawn into at some point. A title alternates between two
+@@ -546,8 +558,19 @@ struct Live {
+         // DREAM_NO_WRITEBACK_INVALIDATE holds the cache across the write, to tell a texture that
+         // went wrong here apart from one that was already wrong: if the picture does not change,
+         // the fault is not in this step.
+-        if (!std::getenv("DREAM_NO_WRITEBACK_INVALIDATE"))
+-            renderer.textures().invalidate_range(target.address, target.address + bytes);
++        if (!std::getenv("DREAM_NO_WRITEBACK_INVALIDATE")) {
++            // The write address is named in the 32-bit view; the cache's ranges are linear. Each
++            // bank's part of the frame maps to one contiguous linear run.
++            std::uint32_t at = target.address;
++            const std::uint32_t end = target.address + bytes;
++            while (at < end) {
++                const std::uint32_t bank_end = (at & 0x400000u) ? 0x800000u : 0x400000u;
++                const std::uint32_t seg_end = std::min(end, bank_end);
++                const std::uint32_t lin = dream::mem::DcMemory::vram_map32(at);
++                renderer.textures().invalidate_range(lin, lin + (seg_end - at) * 2u);
++                at = seg_end;
++            }
++        }
+     }
+ 
+     // Window events and pad state, once per frame (dreamcomp). The vblank hook calls this after
+@@ -579,7 +602,31 @@ struct Live {
+         // than a copy of it squeezed back through the guest's pixel format. This is also what makes
+         // --scale visible: the window gets the full rendered resolution.
+         // Not while a rebuilt target waits for its first render: its image is not drawn yet.
+-        from_renderer = described && fb.enabled && rendered_into(fb.address) && !await_render;
++        //
++        // Unless the title has since written that buffer itself: a 2D screen, a fade or the
++        // loading strip is blitted straight into video memory and never passes through a display
++        // list, so the rendered image is missing those pixels. In that case the guest's own bytes
++        // are what the video hardware would scan out. DREAM_NO_GUEST_FRAMEBUFFER=1 keeps the old
++        // behaviour, for an A/B comparison.
++        if (described && fb.enabled &&
++            std::getenv("DREAM_NO_GUEST_FRAMEBUFFER") == nullptr) {
++            const std::uint32_t span = dream::render::framebuffer_span_bytes(fb);
++            if (memory_.guest_vram_dirty_view32(fb.address, fb.address + span)) {
++                guest_display = true;
++                guest_display_address = fb.address;
++                if (std::getenv("DREAM_TRACE_FBWRITE"))
++                    std::fprintf(stderr,
++                                 "guest framebuffer write: frame %llu, display %08x (%ux%u), "
++                                 "dirty (linear) %08x..%08x\n",
++                                 static_cast<unsigned long long>(frame), fb.address, fb.width,
++                                 fb.height, memory_.guest_vram_last_begin(),
++                                 memory_.guest_vram_last_end());
++            }
++        }
++        const bool guest_draws = guest_display && described && fb.enabled &&
++                                 fb.address == guest_display_address;
++        from_renderer = described && fb.enabled && rendered_into(fb.address) && !await_render &&
++                        !guest_draws;
+         if (from_renderer) {
+             shown = fb;
+             shown.width = offscreen.width();
+@@ -1104,6 +1151,12 @@ struct Live {
+     std::uint64_t rendered = 0, written_back = 0, presented = 0, palette_changes = 0,
+                   decoded_frames = 0, backgrounds = 0;
+     std::uint32_t target_address = 0;
++    // The title's own pixels (a logo, a 2D screen, the loading strip) win over the rendered image
++    // until the renderer draws into that same buffer again. The address is the one the framebuffer
++    // registers name (32-bit view), and the flag stays latched across frames: the guest blits the
++    // logo once, but the video hardware keeps scanning it out until something replaces it.
++    bool guest_display = false;
++    std::uint32_t guest_display_address = 0;
+     std::uint64_t guest_frame = 0;
+     std::vector<std::uint32_t> last_stream;
+     unsigned screenshots = 0, captures = 0;
+@@ -1175,7 +1228,8 @@ std::string report_text(dream::System& sys, dream::hle::Bios& bios, const dream:
                          const char* stop, double host_seconds, const std::vector<char>& image,
                          std::uint32_t image_base, const dream::maple::Bus& maple,
                          const dream::maple::Controller* pad_ptr,
@@ -230,7 +578,7 @@ index 4888b5f..3be458e 100644
                          const dream::holly::G2Dma& g2, const dream::holly::SysBlock& sb,
                          const dream::sh4::Dmac& dmac) {
      std::string s;
-@@ -1236,14 +1245,15 @@ std::string report_text(dream::System& sys, dream::hle::Bios& bios, const dream:
+@@ -1236,14 +1290,15 @@ std::string report_text(dream::System& sys, dream::hle::Bios& bios, const dream:
                        l.polygons, l.sprites, l.modvols, l.vertices, l.ends);
          s += buf;
      }
@@ -253,7 +601,7 @@ index 4888b5f..3be458e 100644
          s += buf;
      }
      {
-@@ -1567,7 +1577,11 @@ void usage(const char* argv0, std::FILE* out) {
+@@ -1567,7 +1622,11 @@ void usage(const char* argv0, std::FILE* out) {
          "                         [disc] image. Without an extracted [binary] path the boot\n"
          "                         file is read off this disc and checked against\n"
          "                         [disc] sha1_1st_read.\n"
@@ -265,7 +613,7 @@ index 4888b5f..3be458e 100644
          "  --mod DIR              serve DIR's files in place of the disc's (repeatable; the first\n"
          "                         --mod providing a file wins; dreamcomp docs/MODS.md)\n"
          "  --rumble N             controller rumble strength, 0 (off) to 100 percent (default)\n"
-@@ -1730,6 +1744,8 @@ int main(int argc, char** argv) {
+@@ -1730,6 +1789,8 @@ int main(int argc, char** argv) {
                                        // start on a synthetic one.
      std::string language = "english";  // --language NAME (dreamcomp): the console's language
      const char* disc_override = nullptr;  // --disc FILE (dreamcomp): the image, overriding [disc]
@@ -274,7 +622,7 @@ index 4888b5f..3be458e 100644
      float render_aspect = 0.0f;           // --render-aspect A (dreamcomp): render target shape
      // --mod DIR (dreamcomp, repeatable): file-replacement mod roots layered over the disc
      // (gdrom/mod_disc.h); the first root providing a file wins.
-@@ -1741,9 +1757,7 @@ int main(int argc, char** argv) {
+@@ -1741,9 +1802,7 @@ int main(int argc, char** argv) {
      bool interpolate_frames = false;      // --interpolate (dreamcomp): a blended frame between renders
      bool interpolate_auto = false;        // --interpolate-auto: only on displays above 60 Hz
      bool sync_display = false;            // --sync-display (dreamcomp): pace at the display's rate
@@ -285,7 +633,7 @@ index 4888b5f..3be458e 100644
      std::string dump_vram;            // --dump-vram FILE: video memory and the PVR registers, so
                                        // the renderer's tools can decode a capture's textures
      std::uint64_t dump_ta_frame = 0;  // --dump-ta-frame N: which render to capture (default: the
-@@ -1863,6 +1877,10 @@ int main(int argc, char** argv) {
+@@ -1863,6 +1922,10 @@ int main(int argc, char** argv) {
              flash_dump = argv[++i];
          } else if (!std::strcmp(argv[i], "--disc") && i + 1 < argc)
              disc_override = argv[++i];
@@ -296,7 +644,7 @@ index 4888b5f..3be458e 100644
          else if (!std::strcmp(argv[i], "--mod") && i + 1 < argc)
              mod_roots.emplace_back(argv[++i]);
          else if (!std::strcmp(argv[i], "--rumble") && i + 1 < argc)
-@@ -1872,7 +1890,17 @@ int main(int argc, char** argv) {
+@@ -1872,7 +1935,17 @@ int main(int argc, char** argv) {
          else if (!std::strcmp(argv[i], "--soft-clip"))
              soft_clip = true;
          else if (!std::strcmp(argv[i], "--vmu") && i + 1 < argc)
@@ -315,7 +663,7 @@ index 4888b5f..3be458e 100644
          else if (!std::strcmp(argv[i], "--dump-ta-frame") && i + 1 < argc)
              dump_ta_frame = std::strtoull(argv[++i], nullptr, 0);
          else if (!std::strcmp(argv[i], "--dump-ta-at-frame") && i + 1 < argc)
-@@ -1992,13 +2020,36 @@ int main(int argc, char** argv) {
+@@ -1992,13 +2065,36 @@ int main(int argc, char** argv) {
      std::unique_ptr<dream::gdrom::Disc> disc;
      if (disc_override)
          cfg.disc_image = std::filesystem::path(disc_override);
@@ -353,7 +701,7 @@ index 4888b5f..3be458e 100644
      std::vector<char> bytes;
      if (std::ifstream in{cfg.binary_path, std::ios::binary}) {
          bytes.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
-@@ -2193,9 +2244,34 @@ int main(int argc, char** argv) {
+@@ -2193,9 +2289,34 @@ int main(int argc, char** argv) {
      dream::maple::Bus maple(sys.sched, sys.holly, sys.memory);
      auto pad = std::make_unique<dream::maple::Controller>();
      dream::maple::Controller* pad_ptr = pad.get();
@@ -391,7 +739,7 @@ index 4888b5f..3be458e 100644
          auto card = std::make_unique<dream::maple::MemoryCard>();
          switch (card->load(vmu)) {
              case dream::maple::CardStatus::Ok:
-@@ -2213,6 +2289,14 @@ int main(int argc, char** argv) {
+@@ -2213,6 +2334,14 @@ int main(int argc, char** argv) {
                      return 2;
                  }
                  card->format();
@@ -406,7 +754,7 @@ index 4888b5f..3be458e 100644
                  if (!card->save_as(vmu)) {
                      std::fprintf(stderr, "cannot create a memory card at %s\n", vmu.c_str());
                      return 2;
-@@ -2232,25 +2316,9 @@ int main(int argc, char** argv) {
+@@ -2232,25 +2361,9 @@ int main(int argc, char** argv) {
                  std::fprintf(stderr, "cannot read the memory card image %s\n", vmu.c_str());
                  return 2;
          }
@@ -434,7 +782,7 @@ index 4888b5f..3be458e 100644
      auto sync_ports = [&](unsigned players) {
          for (unsigned port = 1; port < dream::maple::Bus::kPorts; ++port) {
              const bool want = port < players;
-@@ -2304,7 +2372,7 @@ int main(int argc, char** argv) {
+@@ -2304,7 +2417,7 @@ int main(int argc, char** argv) {
              const std::uint64_t f = sys.spg.frames();
              std::uint16_t held = 0;
              for (const auto& [start, bit] : scripted)
@@ -443,7 +791,43 @@ index 4888b5f..3be458e 100644
                      held |= bit;
              pad_ptr->state.buttons = static_cast<std::uint16_t>(0xFFFFu & ~held);
          }
-@@ -3151,7 +3219,7 @@ int main(int argc, char** argv) {
+@@ -2448,6 +2561,35 @@ int main(int argc, char** argv) {
+                                  due = std::chrono::steady_clock::time_point{}]() mutable {
+             if (previous_vblank)
+                 previous_vblank();
++            // DREAM_TRACE_PC=1 (dreamcomp, diagnostic): sample the guest PC every 10 frames with
++            // the frame and render counters. During a level load the guest submits no draws for
++            // about a second; the PCs it sits on name the load routine in the generated C++.
++            // DREAM_DUMP_RAM_AT=N (dreamcomp, diagnostic): write the guest's 8 MB of main RAM to
++            // DREAM_DUMP_RAM_FILE at guest frame N, to inspect the tables the boot code builds.
++            if (const char* at = std::getenv("DREAM_DUMP_RAM_AT")) {
++                static const unsigned long long want = std::strtoull(at, nullptr, 10);
++                static bool done = false;
++                if (!done && sys.spg.frames() >= want) {
++                    done = true;
++                    const char* path = std::getenv("DREAM_DUMP_RAM_FILE");
++                    std::ofstream out(path ? path : "ram.bin", std::ios::binary);
++                    out.write(reinterpret_cast<const char*>(sys.memory.ram()), 8u << 20);
++                }
++            }
++            static const bool trace_pc = std::getenv("DREAM_TRACE_PC") != nullptr;
++            if (trace_pc) {
++                static std::FILE* pc_trace = std::fopen("pc-trace.txt", "w");
++                static std::uint64_t last_logged = 0;
++                const std::uint64_t frame = sys.spg.frames();
++                if (pc_trace && frame - last_logged >= 10) {
++                    last_logged = frame;
++                    std::fprintf(pc_trace, "%llu %08x %llu\n",
++                                 static_cast<unsigned long long>(frame),
++                                 static_cast<unsigned>(sys.ctx.pc),
++                                 static_cast<unsigned long long>(g_renders));
++                    std::fflush(pc_trace);
++                }
++            }
+             const auto vblank_at = std::chrono::steady_clock::now();
+             auto& sync = live->sync;
+             if (live->pacing.input_read.time_since_epoch().count() != 0 &&
+@@ -3151,7 +3293,7 @@ int main(int argc, char** argv) {
          }
      }
      const std::string text = report_text(sys, bios, pvr, stop, host_s, bytes, cfg.link_address,
@@ -452,7 +836,7 @@ index 4888b5f..3be458e 100644
      std::fputs(text.c_str(), stdout);
      {
          const std::string rel = suggest_relocations(sys, bytes, cfg.link_address, cfg.load_address,
-@@ -3297,9 +3365,13 @@ LONG WINAPI on_crash(EXCEPTION_POINTERS* ep) {
+@@ -3297,9 +3439,13 @@ LONG WINAPI on_crash(EXCEPTION_POINTERS* ep) {
                       reinterpret_cast<void*>(r->ExceptionInformation[1]));
      std::fprintf(stderr, "\n");
      // The dump: where the bindings live, which every port has and the player can find.
@@ -538,6 +922,122 @@ index 0000000..d165d4e
 +};
 +
 +}  // namespace dream::gdrom
+diff --git a/engine/runtime/include/dream/runtime/hle/bios.h b/engine/runtime/include/dream/runtime/hle/bios.h
+index 54cda8e..f6c51cf 100644
+--- a/engine/runtime/include/dream/runtime/hle/bios.h
++++ b/engine/runtime/include/dream/runtime/hle/bios.h
+@@ -85,6 +85,8 @@ private:
+         std::uint32_t speed = 0, standby = 0xE10, read_flags = 0x19, read_retry = 8;
+         std::uint32_t callback = 0, callback_arg = 0;
+         std::uint32_t sector_mode[4] = {};
++        // A seek the drive is still performing (DREAM_GD_SEEK_MS): real hardware takes time.
++        bool seek_pending = false;
+     } gd_;
+ 
+     void gd_request(sh4::Ctx& c, ::dream::Memory& m);
+diff --git a/engine/runtime/include/dream/runtime/mem/dc_memory.h b/engine/runtime/include/dream/runtime/mem/dc_memory.h
+index 230b379..f6a44e2 100644
+--- a/engine/runtime/include/dream/runtime/mem/dc_memory.h
++++ b/engine/runtime/include/dream/runtime/mem/dc_memory.h
+@@ -5,6 +5,7 @@
+ // log shows what it touched.
+ #pragma once
+ 
++#include <algorithm>
+ #include <array>
+ #include <cstdint>
+ #include <cstdlib>
+@@ -126,6 +127,60 @@ public:
+         }
+         vram_dirty_.fill(0);
+     }
++    // Guest stores into video memory since the last call, limited to [begin, end), and kept
++    // apart from take_vram_dirty(): presentation asks this to learn whether the title itself has
++    // written the framebuffer being scanned out (a 2D screen, video, the loading strip), while the
++    // texture cache still needs its own full view of what changed. Pages outside the range are
++    // left for a later call, so a title that writes the back buffer before flipping it is not
++    // missed. Returns true when at least one page in the range had been written.
++    bool guest_vram_dirty(std::uint32_t begin, std::uint32_t end) noexcept {
++        if (!guest_vram_any_dirty_)
++            return false;
++        begin = std::min(begin, kVramSize);
++        end = std::min(end, kVramSize);
++        if (begin >= end)
++            return false;
++        const std::uint32_t first = begin >> kVramPageBits;
++        const std::uint32_t last = (end - 1) >> kVramPageBits;
++        bool any = false;
++        guest_vram_last_begin_ = end;
++        guest_vram_last_end_ = begin;
++        for (std::uint32_t p = first; p <= last; ++p) {
++            std::uint64_t& word = guest_vram_dirty_[p >> 6];
++            const std::uint64_t bit = 1ull << (p & 63);
++            if ((word & bit) != 0) {
++                word &= ~bit;
++                --guest_vram_dirty_pages_;
++                any = true;
++                guest_vram_last_begin_ = std::min(guest_vram_last_begin_, p << kVramPageBits);
++                guest_vram_last_end_ = std::max(guest_vram_last_end_, (p + 1) << kVramPageBits);
++            }
++        }
++        if (guest_vram_dirty_pages_ == 0)
++            guest_vram_any_dirty_ = false;
++        return any;
++    }
++    // The dirty pages a range covered, as a byte span, for the diagnostic that prints what the
++    // title wrote into the display framebuffer. Only meaningful right after guest_vram_dirty()
++    // returned true for the same range.
++    std::uint32_t guest_vram_last_begin() const noexcept { return guest_vram_last_begin_; }
++    std::uint32_t guest_vram_last_end() const noexcept { return guest_vram_last_end_; }
++    // The same check for a range named the way the PVR's framebuffer registers name one: an
++    // address in the 32-bit view of video memory ("in 32-bit units", Sega's PVR description).
++    // Each bank's part of the range maps to one contiguous run of the linear view.
++    bool guest_vram_dirty_view32(std::uint32_t begin, std::uint32_t end) noexcept {
++        begin = std::min(begin, kVramSize);
++        end = std::min(end, kVramSize);
++        bool any = false;
++        while (begin < end) {
++            const std::uint32_t bank_end = (begin & 0x400000u) ? kVramSize : 0x400000u;
++            const std::uint32_t seg_end = std::min(end, bank_end);
++            const std::uint32_t lin = vram_map32(begin);
++            any |= guest_vram_dirty(lin, lin + (seg_end - begin) * 2u);
++            begin = seg_end;
++        }
++        return any;
++    }
+     std::uint8_t* aram() noexcept { return aram_.get(); }
+     std::uint8_t* bios() noexcept { return bios_.get(); }
+     std::uint8_t* flash() noexcept { return flash_.get(); }
+@@ -259,14 +314,28 @@ private:
+     static constexpr std::uint32_t kVramPageBits = 12;
+     std::array<std::uint64_t, (8u << 20 >> 12) / 64> vram_dirty_{};
+     bool vram_any_dirty_ = false;
++    // Guest stores only (see guest_vram_dirty): the presentation path consumes it, so it is not
++    // cleared by the texture cache's take_vram_dirty().
++    std::array<std::uint64_t, (8u << 20 >> 12) / 64> guest_vram_dirty_{};
++    std::uint32_t guest_vram_dirty_pages_ = 0;
++    bool guest_vram_any_dirty_ = false;
++    std::uint32_t guest_vram_last_begin_ = 0, guest_vram_last_end_ = 0;
+     void mark_vram(const std::uint8_t* p, std::uint32_t bytes) noexcept {
+         const std::uint8_t* base = vram_.get();
+         if (p < base || p >= base + kVramSize)
+             return;
+         const auto first = static_cast<std::uint32_t>(p - base) >> kVramPageBits;
+         const auto last = static_cast<std::uint32_t>(p - base + bytes - 1) >> kVramPageBits;
+-        for (std::uint32_t q = first; q <= last && q < (kVramSize >> kVramPageBits); ++q)
++        for (std::uint32_t q = first; q <= last && q < (kVramSize >> kVramPageBits); ++q) {
+             vram_dirty_[q >> 6] |= 1ull << (q & 63);
++            std::uint64_t& word = guest_vram_dirty_[q >> 6];
++            const std::uint64_t bit = 1ull << (q & 63);
++            if ((word & bit) == 0) {
++                word |= bit;
++                ++guest_vram_dirty_pages_;
++                guest_vram_any_dirty_ = true;
++            }
++        }
+         vram_any_dirty_ = true;
+     }
+     struct Target {
 diff --git a/engine/runtime/src/gdrom/disc.cpp b/engine/runtime/src/gdrom/disc.cpp
 index e90bc60..ccdbde3 100644
 --- a/engine/runtime/src/gdrom/disc.cpp
@@ -915,6 +1415,91 @@ index 0000000..bb94619
 +}
 +
 +}  // namespace dream::gdrom
+diff --git a/engine/runtime/src/hle/bios.cpp b/engine/runtime/src/hle/bios.cpp
+index 55df238..8f8b058 100644
+--- a/engine/runtime/src/hle/bios.cpp
++++ b/engine/runtime/src/hle/bios.cpp
+@@ -289,6 +289,14 @@ std::uint64_t Bios::gd_ticks() const noexcept {
+ }
+ 
+ void Bios::gd_start_read() {
++    // DREAM_GD_READ_TRACE=1 (dreamcomp, diagnostic): one line per read the drive actually starts,
++    // with the guest frame and cycle. The command log also shows the game re-writing a command
++    // while it waits, so only this stream is the real workload.
++    if (std::getenv("DREAM_GD_READ_TRACE"))
++        std::fprintf(stderr, "gd read frame %llu cycles %llu fad %u count %u\n",
++                     static_cast<unsigned long long>(sys_.spg.frames()),
++                     static_cast<unsigned long long>(sys_.ctx.cycles), gd_.params[0],
++                     gd_.params[1]);
+     gd_.read_sector = (gd_.params[0] & 0xFFFFFFu) - gdrom::kFadOffset;
+     gd_.read_remaining = gd_.read_total = gd_.params[1];
+     gd_.read_dest = gd_.params[2];
+@@ -297,6 +305,11 @@ void Bios::gd_start_read() {
+ }
+ 
+ void Bios::gd_tick() {
++    if (gd_.seek_pending) {
++        gd_.seek_pending = false;
++        gd_.status = GDC_COMPLETE;
++        return;
++    }
+     if (gd_.status != GDC_BUSY || gd_.read_remaining == 0)
+         return;
+     const std::uint32_t batch = std::min<std::uint32_t>(gd_.read_remaining, 5);
+@@ -323,6 +336,9 @@ void Bios::gd_tick() {
+ }
+ 
+ void Bios::gd_exec(::dream::Memory& m) {
++    if (std::getenv("DREAM_GD_LOG"))
++        std::fprintf(stderr, "gd cmd %02x p0 %08x p1 %08x\n", gd_.command, gd_.params[0],
++                     gd_.params[1]);
+     switch (gd_.command) {
+         case CMD_INIT:
+             gd_.callback = 0;
+@@ -404,11 +420,22 @@ void Bios::gd_exec(::dream::Memory& m) {
+             gd_.status = GDC_COMPLETE;
+             break;
+         }
++        case CMD_SEEK:
++            // Real hardware takes a moment to seek; DREAM_GD_SEEK_MS models it (0 = instant, as
++            // before), so a title that shows a loading screen while the drive works has time for it.
++            if (const char* ms = std::getenv("DREAM_GD_SEEK_MS"); ms && *ms) {
++                gd_.status = GDC_BUSY;
++                gd_.seek_pending = true;
++                sys_.sched.request(gd_event_,
++                                   std::strtoull(ms, nullptr, 10) * 200000ULL);
++                break;
++            }
++            ++counts["gdrom.cdda"];
++            break;
+         case CMD_PLAY:
+         case CMD_PLAY2:
+         case CMD_PAUSE:
+         case CMD_RELEASE:
+-        case CMD_SEEK:
+         case CMD_STOP:
+         case CMD_SCAN:
+             ++counts["gdrom.cdda"];  // CD audio is not modelled (Crazy Taxi streams ADX from data)
+@@ -423,6 +450,19 @@ void Bios::gd_exec(::dream::Memory& m) {
+ }
+ 
+ void Bios::gd_request(sh4::Ctx& c, ::dream::Memory& m) {
++    if (std::getenv("DREAM_GD_CALLER"))
++        std::fprintf(stderr, "gd caller %08x cmd %02x cycles %llu p0 %08x p1 %08x\n", c.pr, c.r[4], (unsigned long long)c.cycles,
++                     c.r[5] ? m.read32(c.r[5]) : 0, c.r[5] ? m.read32(c.r[5] + 4) : 0);
++    // DREAM_GD_STACK=1 (dreamcomp, diagnostic): for an accepted read, the return addresses kept in
++    // the caller's stack frame, which names the game function that asked for the file.
++    if (std::getenv("DREAM_GD_STACK") && gd_.status == GDC_OK && c.r[4] == 0x11 &&
++        c.r[5] != 0) {
++        std::fprintf(stderr, "gd stack pr %08x r15 %08x fad %u count %u w",
++                     c.pr, c.r[15], m.read32(c.r[5]), m.read32(c.r[5] + 4));
++        for (unsigned k = 0; k < 24; ++k)
++            std::fprintf(stderr, " %08x", m.read32(c.r[15] + 20 + 4 * k));
++        std::fputc('\n', stderr);
++    }
+     if (gd_.status != GDC_OK) {  // one command at a time; 0 means "try again"
+         c.r[0] = 0;
+         return;
 diff --git a/engine/runtime/src/maple/maple.cpp b/engine/runtime/src/maple/maple.cpp
 index c1402c1..36cc6b2 100644
 --- a/engine/runtime/src/maple/maple.cpp

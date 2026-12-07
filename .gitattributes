@@ -1,8 +1,7 @@
 # 文本统一用 LF（与 port/.gitattributes 保持一致）
 * text=auto eol=lf
 
-# 引擎补丁必须逐字节保留：它的上下文行是 CRLF，任何换行转换都会让
-# `git apply ..\engine-patches\engine-changes.patch` 失败
+# 引擎补丁逐字节保留（不要在检出时做换行转换）
 *.patch -text
 
 # 二进制

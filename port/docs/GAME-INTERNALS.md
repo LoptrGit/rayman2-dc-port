@@ -192,6 +192,57 @@ The title screen plays a recorded demo behind the logo (inference: the stream is
 On dcrecomp the interpreter looped on object 20 (`[[[obj]+4]+4] == 0`, so the handler that
 advances the stream never ran); under a window the game went on to the demo, too fast.
 
+## Framebuffer writes and the boot screens (2026-12-08)
+
+The PVR's framebuffer registers name their address **in 32-bit units** (Sega's register
+description for FB_R_SOF1/FB_W_SOF1), i.e. in the 32-bit view of video memory, the bank
+interleave at `0xA5000000`. Flycast reads every framebuffer pixel through `pvr_map32` for the
+same reason. The game's 2D screens are CPU blits into that view; they never pass through a
+display list, so a run whose renderer only presents display lists shows them as black.
+
+What the game blits, measured with the `logo_display` / `image_blit` / `loading_strip` port hooks
+(`DREAM_TRACE_LOGO=1`, `DREAM_TRACE_LOADSTRIP=1`) and the engine's `DREAM_TRACE_FBWRITE`:
+
+| Guest frame | Asset | Bytes | Destination |
+|---|---|---|---|
+| 47 | `DCDATA/VIGNET/UBISOFT.IMG` (640x480) | 614400 | `0xA50AA000` (32-bit view offset 0xAA000) |
+| 246 | `DCDATA/VIGNET/RAY2DEMONTSC.IMG` (640x476) | 609280 | `0xA50AA000` |
+| 1368+ | `DCDATA/FADES/LOADING.TGA` strip (240x30), repeatedly | 14400 | `0xA50AA000` and `0xA54AA000` (both buffers) |
+| 1300-1420 | `DCDATA/FADES/FADE1..5.TGA` (320x240, the spiral) | 77586 each | via the same view |
+
+The caller of the strip is `0x0C039D0E`; the display helper is `0x0C03A782` (its final blit is
+`0x0C0DBDA0` with `pr 0x0C03A890`), and the loader under it is `0x0C0128BE`.
+
+Before the fix the engine decoded the framebuffer at the raw register offset in the 64-bit
+linear view, so the logo/title/strip/spiral bytes were read from the wrong half of the banks
+(black); it also switched to video memory only on the frame that wrote it and went back to the
+stale rendered image on the next vblank. The fix resolves framebuffer decode/encode and the
+guest-write check through `DcMemory::vram_map32`, and keeps the guest's display buffer as the
+presentation source until the renderer draws into that same buffer (see dreamcomp
+`docs/engine-changes.md`, 2026-12-08). Verified with the default window run: frames 48-246 show
+the Ubi Soft logo and the title image, 1360 the spiral + `LOADING...`, 1420+ the loading screen.
+
+The SEGA logo is a different path: it is the boot ROM's own animation, not a file on the disc,
+and the HLE BIOS starts the title's entry point directly (the disc has no SEGA/DREAMCAST image).
+So it stays absent unless the HLE BIOS gains that animation; the game-side publisher logo,
+title vignette, spiral and loading strip are the ones fixed here.
+
+## Boot load timing (2026-12-08)
+
+`DREAM_GD_READ_TRACE=1` logs one line per read the drive actually starts (frame, cycle, FAD,
+sectors). The `DREAM_GD_LOG` command stream is not a read count: the game re-writes the same read
+command while it waits, so those lines repeat (about 3 per frame).
+
+Measured on the USA disc, 8 s from reset: **377 reads, 4482 sectors (9.2 MB)**, 355 of them
+single-sector. The small ones are directory/metadata lookups: 71 at frame 19 (music headers) and
+263 at frames 305-308 (the file table). The actual payload is 8 large sequential reads (298, 494,
+377, 296, 398, 1263, 329, 443 sectors) of `UBISOFT.IMG`, `FIX.DAT`, `BNK_0`, `RAY2DEMONTSC.IMG`,
+`FIX.TEX`, `MENU.DAT`, `BNK_46`. The engine's drive model (`gd_ticks`: 5 sectors per 1,000,000
+cycles above 10 KB) accounts for 4.17 s of the 7.63 s between the first and the last read; the
+rest is the game's own decoding/copying (`fn_0c0679f4` alone is 27 % of the sampled PCs). So the
+boot is asset-load bound and the drive model is not the bottleneck; the "one sector per frame"
+reading came from the command rewrites, not from actual reads.
+
 ## Recompiler trap found here
 
 A `jsr @rn` whose delay slot is also a function entry (0x8C0D4762 -> slot 0x8C0D4764) was
