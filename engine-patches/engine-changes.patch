@@ -14,10 +14,10 @@ index f61252c..fe83fc2 100644
        COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_RUNTIME_DLLS:${id}_boot>
                $<TARGET_FILE_DIR:${id}_boot>
 diff --git a/docs/engine-changes.md b/docs/engine-changes.md
-index c3a7035..a6ced6f 100644
+index c3a7035..5035a31 100644
 --- a/docs/engine-changes.md
 +++ b/docs/engine-changes.md
-@@ -97,6 +97,21 @@ then re-check every row below (a row whose change upstream absorbed is moved to
+@@ -97,6 +97,28 @@ then re-check every row below (a row whose change upstream absorbed is moved to
  | 2026-11-09 | `engine/render/src/interpolate.cpp` | Within a group of identical strips, `match_frames` assigns the nearest pairs first (sorted candidates; groups above 65536 candidate pairs keep the per-strip nearest pick) | Rayman 2 name entry: a letter turned into a third "A" took the next A's partner, which took the last one's, so the A's jumped (seen by the user). Scripted reproduction did not change the letter; confirmed gone by the user | not offered yet |
  | 2026-11-09 | `engine/runtime/boot/boot_main.cpp`, `engine/runtime/include/dream/runtime/hle/flash.h`, `engine/runtime/src/hle/flash.cpp` | `--language NAME` (english default, french, german, spanish, italian, japanese; `language_from_name`) sets the synthesised flash's language instead of hard-coded English; a loaded `--flash` keeps its own | Multi-language discs (Rayman 2 USA: En/Fr/De/Es/It) follow the console language; dreamcomp's `language` setting passes it. Checked: Rayman 2 menus in German with `--set language=german` | not offered yet |
  
@@ -36,9 +36,29 @@ index c3a7035..a6ced6f 100644
 +
 +| 2026-12-08 | `engine/runtime/src/hle/bios.cpp`, `engine/runtime/boot/boot_main.cpp`, `engine/runtime/include/dream/runtime/mem/dc_memory.h` | Diagnostics: `DREAM_GD_READ_TRACE` (one line per read the drive actually starts, with frame and cycle), `DREAM_GD_STACK` (a read's caller chain from the guest stack), `DREAM_TRACE_FBWRITE` (which frames wrote the display buffer and the dirty linear span) and `DREAM_NO_GUEST_FRAMEBUFFER` (the pre-fix presentation, for A/B) | The GD command log counts command-register rewrites while a read is in flight, which made the boot look like 2366 single-sector reads; the accepted-read trace shows 377 reads / 4482 sectors over 8 s and names the files. The stack trace names the game function that asked for a file without editing generated code | not offered yet |
 +
++| 2026-12-08 | `engine/runtime/boot/boot_main.cpp` | The console RTC adds the host's current local-time offset (the Flycast `GetRTC_now` formula) when it is seeded from the host clock; `--rtc-seed` stays raw | The Dreamcast clock has no time zone, and a VMU timestamp is the player's wall clock. With the UTC seed, a save made at 00:02 local was stamped 16:01 on the card, eight hours early; Flycast's own card matched its file time. Verified: a new-game save stamped 03:26:28 at 03:26 local, and the port's VMU diff tool shows the save payload byte-identical to Flycast's | not offered yet |
++| 2026-12-08 | `engine/runtime/include/dream/runtime/mem/dc_memory.h`, `engine/runtime/boot/boot_main.cpp` | Guest writes to the displayed framebuffer are tracked per 4 KB chunk of the 32-bit view (`take_guest_vram_dirty_view32`); present() decodes the guest frame and composes the guest's chunks over the last rendered image instead of replacing the whole frame, keeping the written-chunk set until the renderer draws into that buffer | A frame can contain both TA geometry and a CPU blit (the loading strip over a cleared scene, a HUD over 3D); the previous latch decoded the whole guest framebuffer, so the rendered layer disappeared wherever the guest wrote anything. Verified on the boot/transition: 309 composite frames logged, frames 50/246/1360/1420 still correct, 1558-frame run completes | not offered yet |
++| 2026-12-08 | `engine/render/include/dream/render/input_menu.h`, `engine/render/src/input_menu.cpp`, `engine/runtime/include/dream/runtime/host_ext.h`, `engine/runtime/boot/boot_main.cpp` | The pad's Select/Back screen becomes a SETTINGS page of host-supplied rows (`MenuSetting`) with a CONTROLLER page behind it; scrolling, a fixed footer and a language-aware line height replace the fixed list that overflowed at 1280x720; host controls gain `get_setting`/`set_setting`/`apply_settings`/`save_settings` | The screen only had bindings and its card was clipped, with the help line drawn over the last rows. Rayman 2 now exposes language, cutscene bars, resolution, aspect, HUD layout, fullscreen, rumble, volume and sound clip, and the bindings remain one row away. Verified at 1280x720 in both languages; `dream_render_tests` 97/97 | not offered yet |
++| 2026-12-08 | `engine/render/include/dream/render/ui_text.h`, `engine/render/src/ui_text.cpp`, `engine/render/src/ui_text_strings.inc`, `engine/render/src/cjk_font.h`, `engine/render/src/cjk_font.cpp`, `engine/render/tools/gen_cjk_font.py`, `engine/render/src/overlay.cpp`, `engine/render/include/dream/render/overlay.h`, `engine/render/tests/test_overlay.cpp`, `engine/third_party/unifont/README.md` | UTF-8 text with a 16x16 CJK bitmap atlas generated from GNU Unifont 16.0.04 (GPLv2+ font embedding exception), an English/Chinese `tr()` table, and a line height that fits CJK; Chinese Windows starts in Chinese, the LANGUAGE row and `ui_language` in settings.ini override it | The engine UI was ASCII-only, so the new settings screen would have been English on a Chinese host. The atlas is generated from the same `ui_text_strings.inc` the code uses, so a character cannot be missing from the font; `text_width("设置")` and the 97 render tests pass | not offered yet |
++
++| 2026-12-08 | `engine/runtime/src/maple/maple.cpp`, `engine/runtime/include/dream/runtime/maple/maple.h`, `engine/runtime/tests/test_memcard.cpp` | `MemoryCard::media_info` returns the standard 24-byte geometry when a card has the 0x55 format marker but `total_size != 0xFF`, instead of copying the (possibly zeroed) system area; Get Media Info uses it. The reply is normalized only; the flash image and file are not written | A downloaded VMS/VMI-converted `MAR` card has a valid FAT and directory and 239 free blocks, but a root geometry of `total_size=0/system=0/save_blocks=0`. Flycast treats `total_size != 0xFF` as unformatted and returns standard geometry, so the save works there; the port returned the zeros, and Rayman 2 said the VMU had no free blocks. Verified: 76/76 runtime tests, plus the unmodified card copied to a test path loads with the game's `THE GAME HAS BEEN LOADED SUCCESSFULLY` (the game updates its own timestamp on the copy; the original file is unchanged) | not offered yet |
++
  ## Upstreamed
  
  None yet.
+diff --git a/engine/render/CMakeLists.txt b/engine/render/CMakeLists.txt
+index 4d63f63..48dd0c6 100644
+--- a/engine/render/CMakeLists.txt
++++ b/engine/render/CMakeLists.txt
+@@ -14,6 +14,8 @@ add_library(dream_render STATIC
+   src/background.cpp
+   src/fog.cpp
+   src/overlay.cpp
++  src/ui_text.cpp
++  src/cjk_font.cpp
+   src/interpolate.cpp
+   src/input.cpp
+   src/input_menu.cpp
 diff --git a/engine/render/include/dream/render/framebuffer.h b/engine/render/include/dream/render/framebuffer.h
 index 128e51f..5496414 100644
 --- a/engine/render/include/dream/render/framebuffer.h
@@ -57,6 +77,141 @@ index 128e51f..5496414 100644
  // Decodes into `out` as RGBA8888, `width * height` pixels, row 0 at the top. Returns false when
  // the framebuffer would read outside video memory.
  bool decode_framebuffer(const FramebufferInfo& info, const std::uint8_t* vram,
+diff --git a/engine/render/include/dream/render/input_menu.h b/engine/render/include/dream/render/input_menu.h
+index 1d48103..8539c6d 100644
+--- a/engine/render/include/dream/render/input_menu.h
++++ b/engine/render/include/dream/render/input_menu.h
+@@ -1,16 +1,19 @@
+-// The binding screen: what it shows, what the keys do, and how it draws.
++// The in-game settings screen: a short list of settings the port exposes, and the binding screen
++// behind it. Opened by F1 or a pad's Select/Back button (Control::Menu).
+ //
+ // Device-independent, so the navigation and the rebinding state machine are unit-tested without a
+ // window. The caller feeds it presses and captured inputs; it owns the Bindings and says when they
+-// need saving.
++// need saving. Game settings are supplied by the host as rows with a value getter and an adjust
++// callback, so the engine stays free of any one game's settings.
+ //
+ // The look is a white card with an orange banner and black type, which is of the period without
+ // reproducing anyone's mark. Hand-drawn rather than built on a general widget toolkit because the
+-// screen is a fixed list of nineteen rows, and a toolkit would mean a vendored dependency and an
+-// ADR for something that fits in a few hundred lines.
++// screen is a fixed list of rows, and a toolkit would mean a vendored dependency and an ADR for
++// something that fits in a few hundred lines.
+ #pragma once
+ 
+ #include <cstdint>
++#include <functional>
+ #include <string>
+ #include <vector>
+ 
+@@ -26,6 +29,15 @@ constexpr std::uint32_t kUiInk = 0xFF241E1Cu;
+ constexpr std::uint32_t kUiGrey = 0xFF8A8A8Au;
+ constexpr std::uint32_t kUiShade = 0xB4000000u;  // dims the game behind the card
+ 
++// One row on the settings page. `value` is read every frame (so it can show live state) and
++// `adjust` gets +1 / -1 from right / left (Enter acts as +1). A row that only has two states can
++// ignore the delta.
++struct MenuSetting {
++    std::string label;
++    std::function<std::string()> value;
++    std::function<void(int)> adjust;
++};
++
+ class InputMenu {
+ public:
+     enum class Action { None, Close, Save };
+@@ -34,6 +46,11 @@ public:
+     void close() { open_ = false; }
+     bool is_open() const noexcept { return open_; }
+ 
++    // The settings page is shown first when there are settings to show; without them the screen
++    // is the binding screen alone, exactly as before.
++    void set_settings(std::vector<MenuSetting> settings);
++    bool has_settings() const noexcept { return !settings_.empty(); }
++
+     // Which device's bindings are being edited. Both are always live in play; this is the list the
+     // screen shows.
+     unsigned device() const noexcept { return device_; }
+@@ -58,17 +75,30 @@ public:
+               const std::vector<std::string>& devices) const;
+ 
+ private:
+-    // Rows above the bindings, then one row per control, then the rows below.
++    enum class Page { Settings, Controller };
++    // Controller rows: the two device rows, the bindings, then reset, back (only when the settings
++    // page exists) and close.
+     enum Row : int { kDeviceRow = 0, kDeadzoneRow, kRampRow, kFirstBinding };
+-    int row_count() const { return kFirstBinding + static_cast<int>(kPadControlCount) + 2; }
++
++    int settings_rows() const { return static_cast<int>(settings_.size()); }
++    int settings_controller_row() const { return settings_rows(); }
++    int settings_row_count() const { return settings_rows() + 1; }
++
+     int reset_row() const { return kFirstBinding + static_cast<int>(kPadControlCount); }
+-    int close_row() const { return reset_row() + 1; }
++    int back_row() const { return settings_.empty() ? -1 : reset_row() + 1; }
++    int close_row() const { return reset_row() + (settings_.empty() ? 1 : 2); }
++    int controller_row_count() const { return close_row() + 1; }
++    int row_count() const {
++        return page_ == Page::Settings ? settings_row_count() : controller_row_count();
++    }
+     bool on_binding(int row, PadControl& out) const;
+ 
+     Bindings bindings_{};
+     DeviceBindings& editing();
+     const DeviceBindings& editing() const;
+ 
++    std::vector<MenuSetting> settings_;
++    Page page_ = Page::Controller;
+     bool open_ = false;
+     bool awaiting_ = false;
+     bool dirty_ = false;
+diff --git a/engine/render/include/dream/render/overlay.h b/engine/render/include/dream/render/overlay.h
+index 9e9c405..91de79a 100644
+--- a/engine/render/include/dream/render/overlay.h
++++ b/engine/render/include/dream/render/overlay.h
+@@ -17,6 +17,10 @@ namespace dream::render {
+ 
+ constexpr unsigned kGlyphWidth = 5, kGlyphHeight = 7;
+ constexpr unsigned kCellWidth = 6, kCellHeight = 8;  // one pixel of gap, right and below
++// CJK glyphs are 16x16 bitmap cells. A line is 16 pixels tall whether it holds ASCII or CJK, so
++// mixed labels and rows line up; the 7-pixel ASCII glyphs are centred in it.
++constexpr unsigned kCjkCell = 16;
++constexpr unsigned kTextCellHeight = 16;
+ 
+ struct TextStyle {
+     std::uint32_t fg = 0xFFFFFFFFu;  // RGBA, red in the low byte, as the framebuffer holds it
+diff --git a/engine/render/include/dream/render/ui_text.h b/engine/render/include/dream/render/ui_text.h
+new file mode 100644
+index 0000000..73f837f
+--- /dev/null
++++ b/engine/render/include/dream/render/ui_text.h
+@@ -0,0 +1,24 @@
++// UI language for the engine-drawn screens (the settings/binding card, the frame counter). The
++// game's own language is separate: this only chooses the language of the port's UI.
++#pragma once
++
++#include <string>
++
++namespace dream::render {
++
++enum class UiLanguage { English, Chinese };
++
++UiLanguage ui_language() noexcept;
++void set_ui_language(UiLanguage language) noexcept;
++
++// The UI text for `english`, in the current language. An unknown key is returned unchanged, so a
++// new label still shows (in English) until it is translated.
++const char* tr(const char* english) noexcept;
++
++// The host's language when the player has not chosen one: Chinese Windows starts in Chinese,
++// everything else in English. On POSIX, LANG/LC_ALL starting with "zh" counts as Chinese.
++UiLanguage system_ui_language() noexcept;
++UiLanguage ui_language_from_setting(const std::string& value) noexcept;
++const char* ui_language_setting(UiLanguage language) noexcept;  // "en" / "zh"
++
++}  // namespace dream::render
 diff --git a/engine/render/include/dream/render/vk/texture_cache.h b/engine/render/include/dream/render/vk/texture_cache.h
 index 202f82e..3c2c05e 100644
 --- a/engine/render/include/dream/render/vk/texture_cache.h
@@ -102,6 +257,147 @@ index 6437bc0..26f8d53 100644
          colour.rgb += offset_colour.rgb;
  
      // Fog after the colour is complete (Flycast shaders.cpp, after colorClamp).
+diff --git a/engine/render/src/cjk_font.cpp b/engine/render/src/cjk_font.cpp
+new file mode 100644
+index 0000000..75c6aeb
+--- /dev/null
++++ b/engine/render/src/cjk_font.cpp
+@@ -0,0 +1,109 @@
++// Generated by engine/render/tools/gen_cjk_font.py from GNU Unifont 16.0.04
++// (GPLv2+ with the font embedding exception; see engine/third_party/unifont/).
++// Do not edit by hand: add strings to ui_text_strings.inc and regenerate.
++#include "cjk_font.h"
++
++namespace dream::render {
++
++const CjkGlyph kCjkGlyphs[] = {
++    {0x4E0Au, {0x0200, 0x0200, 0x0200, 0x0200, 0x0200, 0x0200, 0x03F8, 0x0200, 0x0200, 0x0200, 0x0200, 0x0200, 0x0200, 0x0200, 0xFFFE, 0x0000}},  // 上
++    {0x4E0Bu, {0x0000, 0xFFFE, 0x0200, 0x0200, 0x0200, 0x0200, 0x0240, 0x0220, 0x0210, 0x0208, 0x0208, 0x0200, 0x0200, 0x0200, 0x0200, 0x0200}},  // 下
++    {0x4E2Du, {0x0100, 0x0100, 0x0100, 0x0100, 0x3FF8, 0x2108, 0x2108, 0x2108, 0x2108, 0x2108, 0x3FF8, 0x2108, 0x0100, 0x0100, 0x0100, 0x0100}},  // 中
++    {0x4EE5u, {0x0010, 0x0410, 0x2210, 0x2110, 0x2110, 0x2010, 0x2010, 0x2020, 0x2020, 0x2020, 0x2440, 0x2850, 0x3088, 0x2104, 0x0202, 0x0402}},  // 以
++    {0x4EFBu, {0x0810, 0x0878, 0x0BC0, 0x1040, 0x1040, 0x3040, 0x3040, 0x5FFE, 0x9040, 0x1040, 0x1040, 0x1040, 0x1040, 0x1040, 0x17FC, 0x1000}},  // 任
++    {0x4F8Bu, {0x1004, 0x1004, 0x17C4, 0x2214, 0x2214, 0x63D4, 0x6254, 0xA454, 0x2654, 0x2554, 0x2894, 0x2094, 0x2104, 0x2204, 0x2414, 0x2808}},  // 例
++    {0x5165u, {0x0400, 0x0200, 0x0100, 0x0100, 0x0100, 0x0280, 0x0280, 0x0280, 0x0440, 0x0440, 0x0820, 0x0820, 0x1010, 0x2010, 0x4008, 0x8006}},  // 入
++    {0x5168u, {0x0100, 0x0100, 0x0280, 0x0440, 0x0820, 0x1010, 0x2FE8, 0xC106, 0x0100, 0x0100, 0x1FF0, 0x0100, 0x0100, 0x0100, 0x7FFC, 0x0000}},  // 全
++    {0x5173u, {0x1010, 0x0810, 0x0820, 0x0000, 0x3FF8, 0x0100, 0x0100, 0x0100, 0xFFFE, 0x0100, 0x0280, 0x0280, 0x0440, 0x0820, 0x3018, 0xC006}},  // 关
++    {0x5206u, {0x0040, 0x0440, 0x0420, 0x0820, 0x1010, 0x2008, 0x4004, 0x9FE2, 0x0420, 0x0420, 0x0420, 0x0820, 0x0820, 0x1020, 0x2140, 0x4080}},  // 分
++    {0x5236u, {0x0404, 0x2404, 0x2404, 0x3FA4, 0x4424, 0x0424, 0xFFE4, 0x0424, 0x0424, 0x3FA4, 0x24A4, 0x24A4, 0x2684, 0x2504, 0x0414, 0x0408}},  // 制
++    {0x52A8u, {0x0040, 0x0040, 0x7C40, 0x0040, 0x01FC, 0x0044, 0xFE44, 0x2044, 0x2044, 0x2084, 0x4884, 0x4484, 0xFD04, 0x4504, 0x0228, 0x0410}},  // 动
++    {0x533Au, {0x0000, 0x7FFC, 0x4000, 0x4010, 0x4410, 0x4220, 0x4140, 0x4080, 0x4140, 0x4220, 0x4410, 0x4810, 0x4000, 0x4000, 0x7FFE, 0x0000}},  // 区
++    {0x539Fu, {0x0000, 0x3FFE, 0x2080, 0x2100, 0x27F0, 0x2410, 0x2410, 0x27F0, 0x2410, 0x2410, 0x27F0, 0x2080, 0x2490, 0x4888, 0x5284, 0x8100}},  // 原
++    {0x53D6u, {0x0000, 0xFF80, 0x22FC, 0x2244, 0x3E44, 0x2244, 0x2244, 0x3E44, 0x2228, 0x2228, 0x27A8, 0xFA10, 0x4210, 0x0228, 0x0244, 0x0282}},  // 取
++    {0x53F3u, {0x0200, 0x0200, 0x0200, 0xFFFE, 0x0400, 0x0400, 0x0800, 0x0800, 0x1FF8, 0x2808, 0x4808, 0x8808, 0x0808, 0x0808, 0x0FF8, 0x0808}},  // 右
++    {0x5411u, {0x0200, 0x0400, 0x0800, 0x7FFC, 0x4004, 0x4004, 0x47C4, 0x4444, 0x4444, 0x4444, 0x4444, 0x47C4, 0x4444, 0x4004, 0x4014, 0x4008}},  // 向
++    {0x542Fu, {0x0100, 0x0080, 0x1FFC, 0x1004, 0x1004, 0x1004, 0x1FFC, 0x1000, 0x1000, 0x1000, 0x17FC, 0x2404, 0x2404, 0x4404, 0x87FC, 0x0404}},  // 启
++    {0x548Cu, {0x0400, 0x0E00, 0x7800, 0x087C, 0x0844, 0xFF44, 0x0844, 0x1844, 0x1C44, 0x2A44, 0x2A44, 0x4844, 0x887C, 0x0844, 0x0800, 0x0800}},  // 和
++    {0x5668u, {0x0000, 0x3E7C, 0x2244, 0x2244, 0x3E7C, 0x0120, 0x0110, 0xFFFE, 0x0280, 0x0C60, 0x3018, 0xC006, 0x3E7C, 0x2244, 0x2244, 0x3E7C}},  // 器
++    {0x56DEu, {0x0000, 0x3FFC, 0x2004, 0x2004, 0x27E4, 0x2424, 0x2424, 0x2424, 0x2424, 0x2424, 0x27E4, 0x2004, 0x2004, 0x3FFC, 0x2004, 0x0000}},  // 回
++    {0x573Au, {0x2000, 0x23F0, 0x2020, 0x2040, 0x2080, 0xF900, 0x23FC, 0x2124, 0x2124, 0x2124, 0x2224, 0x3A44, 0xE444, 0x4884, 0x0128, 0x0210}},  // 场
++    {0x5907u, {0x0400, 0x0400, 0x0FF0, 0x1820, 0x6440, 0x0380, 0x1C70, 0xE00E, 0x1FF0, 0x1110, 0x1110, 0x1FF0, 0x1110, 0x1110, 0x1FF0, 0x1010}},  // 备
++    {0x59CBu, {0x1020, 0x1020, 0x1020, 0x1040, 0xFC48, 0x2484, 0x25FE, 0x2482, 0x2400, 0x48FC, 0x2884, 0x1084, 0x2884, 0x4484, 0x80FC, 0x0084}},  // 始
++    {0x5B9Au, {0x0200, 0x0100, 0x7FFE, 0x4002, 0x8004, 0x0000, 0x3FF8, 0x0100, 0x0100, 0x1100, 0x11F8, 0x1100, 0x1100, 0x2900, 0x47FE, 0x8000}},  // 定
++    {0x5C40u, {0x0000, 0x3FF8, 0x2008, 0x2008, 0x3FF8, 0x2000, 0x2000, 0x3FFC, 0x2004, 0x27E4, 0x2424, 0x2424, 0x47E4, 0x4004, 0x8028, 0x0010}},  // 局
++    {0x5C45u, {0x0000, 0x3FF8, 0x2008, 0x2008, 0x3FF8, 0x2080, 0x2080, 0x3FFE, 0x2080, 0x2080, 0x2FF8, 0x2808, 0x4808, 0x4808, 0x8FF8, 0x0808}},  // 居
++    {0x5C4Fu, {0x0000, 0x3FF8, 0x2008, 0x2008, 0x3FF8, 0x2410, 0x2220, 0x2FF8, 0x2220, 0x2220, 0x3FFC, 0x2220, 0x4220, 0x4420, 0x8420, 0x0820}},  // 屏
++    {0x5C55u, {0x3FFC, 0x2004, 0x2004, 0x3FFC, 0x2220, 0x2220, 0x3FFC, 0x2220, 0x2220, 0x3FFC, 0x2440, 0x2444, 0x2428, 0x4510, 0x4608, 0x8406}},  // 展
++    {0x5DE6u, {0x0200, 0x0200, 0x0200, 0xFFFE, 0x0400, 0x0400, 0x0400, 0x0800, 0x0FF8, 0x1080, 0x1080, 0x2080, 0x4080, 0x8080, 0x3FFE, 0x0000}},  // 左
++    {0x5E03u, {0x0200, 0x0200, 0x0200, 0xFFFE, 0x0400, 0x0900, 0x1100, 0x3FF8, 0x5108, 0x9108, 0x1108, 0x1108, 0x1128, 0x1110, 0x0100, 0x0100}},  // 布
++    {0x5E45u, {0x1000, 0x11FE, 0x1000, 0x7CF8, 0x5488, 0x5488, 0x54F8, 0x5400, 0x55FC, 0x5524, 0x5524, 0x5DFC, 0x1124, 0x1124, 0x11FC, 0x1104}},  // 幅
++    {0x5E94u, {0x0100, 0x0080, 0x3FFE, 0x2000, 0x2000, 0x2104, 0x2884, 0x2484, 0x2448, 0x2248, 0x2210, 0x2210, 0x4020, 0x4040, 0x9FFE, 0x0000}},  // 应
++    {0x5F00u, {0x0000, 0x7FFC, 0x0820, 0x0820, 0x0820, 0x0820, 0x0820, 0xFFFE, 0x0820, 0x0820, 0x0820, 0x0820, 0x1020, 0x1020, 0x2020, 0x4020}},  // 开
++    {0x610Fu, {0x0100, 0x3FF8, 0x0820, 0x0440, 0xFFFE, 0x0000, 0x1FF0, 0x1010, 0x1FF0, 0x1010, 0x1FF0, 0x0200, 0x5104, 0x5112, 0x9012, 0x0FF0}},  // 意
++    {0x624Bu, {0x0010, 0x00F8, 0x3F00, 0x0100, 0x0100, 0x3FF8, 0x0100, 0x0100, 0x0100, 0xFFFE, 0x0100, 0x0100, 0x0100, 0x0100, 0x0500, 0x0200}},  // 手
++    {0x6269u, {0x1020, 0x1010, 0x1010, 0x11FE, 0xFD00, 0x1100, 0x1100, 0x1500, 0x1900, 0x3100, 0xD100, 0x1100, 0x1100, 0x1200, 0x5200, 0x2400}},  // 扩
++    {0x6273u, {0x1008, 0x101C, 0x11E0, 0x1100, 0xFD00, 0x11FC, 0x1144, 0x1544, 0x1944, 0x3128, 0xD128, 0x1110, 0x1110, 0x1228, 0x5244, 0x2482}},  // 扳
++    {0x6309u, {0x1040, 0x1020, 0x1020, 0x13FE, 0xFA02, 0x1444, 0x1040, 0x1BFE, 0x3088, 0xD088, 0x1108, 0x10D0, 0x1020, 0x1050, 0x5088, 0x2304}},  // 按
++    {0x63A7u, {0x1040, 0x1020, 0x1020, 0x13FE, 0xFA02, 0x1494, 0x1108, 0x1A04, 0x3000, 0xD1FC, 0x1020, 0x1020, 0x1020, 0x1020, 0x57FE, 0x2000}},  // 控
++    {0x6447u, {0x1008, 0x103C, 0x13C0, 0x1004, 0xFA44, 0x1128, 0x11FC, 0x1A20, 0x3020, 0xD3FE, 0x1020, 0x1124, 0x1124, 0x1124, 0x51FC, 0x2004}},  // 摇
++    {0x6574u, {0x0820, 0x0820, 0xFFBE, 0x0844, 0x7FA4, 0x4924, 0x7F28, 0x2A10, 0x4928, 0x8846, 0x0000, 0x7FFC, 0x0100, 0x11F8, 0x1100, 0xFFFE}},  // 整
++    {0x6587u, {0x0200, 0x0100, 0x0100, 0xFFFE, 0x1010, 0x1010, 0x0820, 0x0820, 0x0440, 0x0280, 0x0100, 0x0280, 0x0440, 0x0820, 0x3018, 0xC006}},  // 文
++    {0x65B9u, {0x0200, 0x0100, 0x0100, 0xFFFE, 0x0400, 0x0400, 0x0400, 0x07F0, 0x0410, 0x0410, 0x0410, 0x0810, 0x0810, 0x1010, 0x20A0, 0x4040}},  // 方
++    {0x66F2u, {0x0440, 0x0440, 0x0440, 0x0440, 0x7FFC, 0x4444, 0x4444, 0x4444, 0x4444, 0x7FFC, 0x4444, 0x4444, 0x4444, 0x4444, 0x7FFC, 0x4004}},  // 曲
++    {0x672Au, {0x0100, 0x0100, 0x0100, 0x3FF8, 0x0100, 0x0100, 0x0100, 0xFFFE, 0x0380, 0x0540, 0x0920, 0x1110, 0x2108, 0xC106, 0x0100, 0x0100}},  // 未
++    {0x673Au, {0x1000, 0x11F0, 0x1110, 0x1110, 0xFD10, 0x1110, 0x3110, 0x3910, 0x5510, 0x5510, 0x9110, 0x1112, 0x1112, 0x1212, 0x120E, 0x1400}},  // 机
++    {0x6746u, {0x1000, 0x11FC, 0x1020, 0x1020, 0xFC20, 0x1020, 0x3020, 0x3BFE, 0x5420, 0x5420, 0x9020, 0x1020, 0x1020, 0x1020, 0x1020, 0x1020}},  // 杆
++    {0x67C4u, {0x1000, 0x13FE, 0x1020, 0x1020, 0xFC20, 0x13FE, 0x3222, 0x3A22, 0x5652, 0x524A, 0x928A, 0x1302, 0x1202, 0x1202, 0x120A, 0x1204}},  // 柄
++    {0x67D4u, {0x0000, 0x1FF0, 0x0220, 0x0140, 0x7FFC, 0x0484, 0x1888, 0x6280, 0x0100, 0x0100, 0xFFFE, 0x0540, 0x0920, 0x3118, 0xC106, 0x0100}},  // 柔
++    {0x6B21u, {0x0080, 0x4080, 0x2080, 0x20FC, 0x0104, 0x0908, 0x0A40, 0x1440, 0x1040, 0xE0A0, 0x20A0, 0x2110, 0x2110, 0x2208, 0x2404, 0x0802}},  // 次
++    {0x6B64u, {0x0440, 0x0440, 0x0440, 0x2444, 0x2448, 0x2750, 0x2460, 0x2440, 0x2440, 0x2440, 0x2440, 0x2442, 0x2F42, 0xF042, 0x403E, 0x0000}},  // 此
++    {0x6B7Bu, {0x0000, 0xFFFC, 0x1080, 0x1080, 0x1084, 0x1E88, 0x2290, 0x22A0, 0x52C0, 0x8C80, 0x0480, 0x0884, 0x0884, 0x1084, 0x207C, 0x4000}},  // 死
++    {0x6BD4u, {0x0080, 0x2080, 0x2080, 0x2084, 0x2088, 0x2090, 0x3EA0, 0x20C0, 0x2080, 0x2080, 0x2080, 0x2082, 0x2682, 0x3882, 0x207E, 0x0000}},  // 比
++    {0x6D88u, {0x0040, 0x2248, 0x1148, 0x1150, 0x8040, 0x43F8, 0x4A08, 0x0A08, 0x13F8, 0x1208, 0xE208, 0x23F8, 0x2208, 0x2208, 0x2228, 0x0210}},  // 消
++    {0x7387u, {0x0200, 0x0100, 0x7FFC, 0x0200, 0x4444, 0x2F88, 0x1110, 0x2248, 0x4FE4, 0x0020, 0x0100, 0xFFFE, 0x0100, 0x0100, 0x0100, 0x0100}},  // 率
++    {0x7528u, {0x0000, 0x3FF8, 0x2108, 0x2108, 0x2108, 0x3FF8, 0x2108, 0x2108, 0x2108, 0x3FF8, 0x2108, 0x2108, 0x2108, 0x4108, 0x4128, 0x8010}},  // 用
++    {0x753Bu, {0x0000, 0xFFFE, 0x0000, 0x0000, 0x4FE4, 0x4924, 0x4924, 0x4FE4, 0x4924, 0x4924, 0x4924, 0x4FE4, 0x4004, 0x4004, 0x7FFC, 0x0004}},  // 画
++    {0x76D8u, {0x0200, 0x0400, 0x1FF0, 0x1110, 0x1090, 0xFFFE, 0x1010, 0x1210, 0x2150, 0x4020, 0x3FF8, 0x2448, 0x2448, 0x2448, 0xFFFE, 0x0000}},  // 盘
++    {0x79FBu, {0x0820, 0x1C20, 0xF07C, 0x1084, 0x1148, 0xFC30, 0x1020, 0x3048, 0x3990, 0x543E, 0x5442, 0x91A4, 0x1018, 0x1010, 0x1060, 0x1180}},  // 移
++    {0x7EBFu, {0x1050, 0x1048, 0x2040, 0x245C, 0x45E0, 0xF840, 0x105E, 0x23E0, 0x4044, 0xFC48, 0x4030, 0x0022, 0x1C52, 0xE08A, 0x4306, 0x0002}},  // 线
++    {0x7ED1u, {0x2100, 0x211E, 0x2112, 0x47D2, 0x5114, 0xF114, 0x27D8, 0x2114, 0x4112, 0xF7D2, 0x4112, 0x011A, 0x3114, 0xC210, 0x0210, 0x0410}},  // 绑
++    {0x7F18u, {0x1080, 0x10FC, 0x2104, 0x21F8, 0x4808, 0xFBFE, 0x1040, 0x20A2, 0x4334, 0xF858, 0x4094, 0x0334, 0x1852, 0xE090, 0x4350, 0x0020}},  // 缘
++    {0x7F6Eu, {0x7FFC, 0x4444, 0x4444, 0x7FFC, 0x0100, 0xFFFE, 0x0200, 0x1FF0, 0x1010, 0x1FF0, 0x1010, 0x1FF0, 0x1010, 0x1FF0, 0x1010, 0xFFFE}},  // 置
++    {0x82F1u, {0x0820, 0x0820, 0xFFFE, 0x0820, 0x0100, 0x0100, 0x1FF0, 0x1110, 0x1110, 0x1110, 0xFFFE, 0x0280, 0x0440, 0x0820, 0x3018, 0xC006}},  // 英
++    {0x8A00u, {0x0200, 0x0100, 0xFFFE, 0x0000, 0x0000, 0x3FF8, 0x0000, 0x0000, 0x3FF8, 0x0000, 0x0000, 0x3FF8, 0x2008, 0x2008, 0x3FF8, 0x2008}},  // 言
++    {0x8BBEu, {0x0000, 0x21F0, 0x1110, 0x1110, 0x0110, 0x020E, 0xF400, 0x13F8, 0x1108, 0x1110, 0x1090, 0x14A0, 0x1840, 0x10A0, 0x0318, 0x0C06}},  // 设
++    {0x8BEDu, {0x0000, 0x47FC, 0x2040, 0x2040, 0x03F8, 0x0088, 0xE088, 0x27FE, 0x2000, 0x2000, 0x23F8, 0x2208, 0x2A08, 0x3208, 0x23F8, 0x0208}},  // 语
++    {0x8C03u, {0x0000, 0x47FC, 0x2444, 0x2444, 0x05F4, 0x0444, 0xE444, 0x27FC, 0x2404, 0x25F4, 0x2514, 0x2D14, 0x35F4, 0x2404, 0x0414, 0x0808}},  // 调
++    {0x8F66u, {0x0200, 0x0200, 0x0200, 0x7FFC, 0x0400, 0x0900, 0x1100, 0x2100, 0x3FF8, 0x0100, 0x0100, 0xFFFE, 0x0100, 0x0100, 0x0100, 0x0100}},  // 车
++    {0x8F93u, {0x2040, 0x20A0, 0x2110, 0xFA08, 0x25F6, 0x4000, 0x53C4, 0x9254, 0xFA54, 0x13D4, 0x1A54, 0xF254, 0x53D4, 0x1244, 0x1254, 0x12C8}},  // 输
++    {0x8FA8u, {0x2010, 0x1088, 0x1088, 0x7CBE, 0x0080, 0x2A94, 0x1288, 0xFEBE, 0x1288, 0x1088, 0x7C9C, 0x1108, 0x1108, 0x2208, 0x2408, 0x4008}},  // 辨
++    {0x8FB9u, {0x0040, 0x2040, 0x1040, 0x13FC, 0x0044, 0x0044, 0xF044, 0x1084, 0x1084, 0x1104, 0x1104, 0x1228, 0x1410, 0x2800, 0x47FE, 0x0000}},  // 边
++    {0x8FC7u, {0x0010, 0x2010, 0x1010, 0x17FE, 0x0010, 0x0010, 0xF210, 0x1110, 0x1110, 0x1010, 0x1010, 0x1050, 0x1020, 0x2800, 0x47FE, 0x0000}},  // 过
++    {0x8FD4u, {0x0008, 0x203C, 0x13C0, 0x1200, 0x0200, 0x03FC, 0xF204, 0x1288, 0x1250, 0x1220, 0x1250, 0x1488, 0x1504, 0x2800, 0x47FE, 0x0000}},  // 返
++    {0x91CDu, {0x0010, 0x00F8, 0x3F00, 0x0100, 0xFFFE, 0x0100, 0x1FF0, 0x1110, 0x1FF0, 0x1110, 0x1FF0, 0x0100, 0x3FF8, 0x0100, 0xFFFE, 0x0000}},  // 重
++    {0x91CFu, {0x0000, 0x1FF0, 0x1010, 0x1FF0, 0x1010, 0xFFFE, 0x0000, 0x1FF0, 0x1110, 0x1FF0, 0x1110, 0x1FF0, 0x0100, 0x1FF0, 0x0100, 0x7FFC}},  // 量
++    {0x952Eu, {0x2010, 0x2010, 0x3B7C, 0x2114, 0x41FE, 0x7A14, 0xA27C, 0x2710, 0xF97C, 0x2510, 0x25FE, 0x2210, 0x2A10, 0x3500, 0x28FE, 0x0000}},  // 键
++    {0x95EDu, {0x2000, 0x17FC, 0x0004, 0x4084, 0x4084, 0x5FF4, 0x4084, 0x4184, 0x4284, 0x4484, 0x4884, 0x5084, 0x4284, 0x4104, 0x4014, 0x4008}},  // 闭
++    {0x9650u, {0x0000, 0x7BF8, 0x4A08, 0x5208, 0x53F8, 0x6208, 0x5208, 0x4BF8, 0x4A44, 0x4A48, 0x6A30, 0x5220, 0x4210, 0x4288, 0x4306, 0x4200}},  // 限
++    {0x9707u, {0x3FF8, 0x0100, 0x7FFE, 0x4102, 0x9D74, 0x0100, 0x1D70, 0x0000, 0x3FFC, 0x2000, 0x2FF8, 0x2000, 0x3FFC, 0x2448, 0x4430, 0x860E}},  // 震
++    {0x9762u, {0x0000, 0xFFFE, 0x0200, 0x0200, 0x0400, 0x3FF8, 0x2448, 0x2448, 0x27C8, 0x2448, 0x2448, 0x27C8, 0x2448, 0x2448, 0x3FF8, 0x2008}},  // 面
++    {0x97F3u, {0x0200, 0x0100, 0x3FF8, 0x0000, 0x0820, 0x0440, 0xFFFE, 0x0000, 0x1FF0, 0x1010, 0x1010, 0x1FF0, 0x1010, 0x1010, 0x1FF0, 0x1010}},  // 音
++    {0x9891u, {0x1000, 0x11FE, 0x5020, 0x5C40, 0x51FC, 0x5104, 0xFF24, 0x0124, 0x1124, 0x5524, 0x5524, 0x5544, 0x8450, 0x0888, 0x3104, 0xC202}},  // 频
++    {0x9ED1u, {0x0000, 0x3FF8, 0x2108, 0x2928, 0x2548, 0x3FF8, 0x0100, 0x0100, 0x3FF8, 0x0100, 0x0100, 0xFFFE, 0x0000, 0x4888, 0x4444, 0x8444}},  // 黑
++};
++const std::size_t kCjkGlyphCount = sizeof(kCjkGlyphs) / sizeof(kCjkGlyphs[0]);
++
++const CjkGlyph* find_cjk(std::uint32_t codepoint) noexcept {
++    std::size_t lo = 0, hi = kCjkGlyphCount;
++    while (lo < hi) {
++        const std::size_t mid = lo + (hi - lo) / 2;
++        if (kCjkGlyphs[mid].codepoint < codepoint)
++            lo = mid + 1;
++        else
++            hi = mid;
++    }
++    return lo < kCjkGlyphCount && kCjkGlyphs[lo].codepoint == codepoint ? &kCjkGlyphs[lo] : nullptr;
++}
++
++}  // namespace dream::render
+diff --git a/engine/render/src/cjk_font.h b/engine/render/src/cjk_font.h
+new file mode 100644
+index 0000000..90dcd51
+--- /dev/null
++++ b/engine/render/src/cjk_font.h
+@@ -0,0 +1,20 @@
++// The CJK half of the UI font: 16x16 bitmap glyphs generated from GNU Unifont. ASCII stays on the
++// small 6x8 font in overlay.cpp; both are drawn at the same text scale.
++#pragma once
++
++#include <cstddef>
++#include <cstdint>
++
++namespace dream::render {
++
++struct CjkGlyph {
++    std::uint32_t codepoint;
++    std::uint16_t rows[16];  // one 16-bit row per scanline, bit 15 = leftmost pixel
++};
++
++extern const CjkGlyph kCjkGlyphs[];
++extern const std::size_t kCjkGlyphCount;
++
++const CjkGlyph* find_cjk(std::uint32_t codepoint) noexcept;
++
++}  // namespace dream::render
 diff --git a/engine/render/src/framebuffer.cpp b/engine/render/src/framebuffer.cpp
 index f79cf3c..1deb9f6 100644
 --- a/engine/render/src/framebuffer.cpp
@@ -312,6 +608,401 @@ index f79cf3c..1deb9f6 100644
              }
          }
          at += static_cast<std::size_t>(info.modulus) * bpp;
+diff --git a/engine/render/src/input_menu.cpp b/engine/render/src/input_menu.cpp
+index d0ec6aa..a8fef89 100644
+--- a/engine/render/src/input_menu.cpp
++++ b/engine/render/src/input_menu.cpp
+@@ -3,6 +3,7 @@
+ #include <algorithm>
+ 
+ #include "dream/render/overlay.h"
++#include "dream/render/ui_text.h"
+ 
+ namespace dream::render {
+ namespace {
+@@ -14,7 +15,20 @@ void InputMenu::open(const Bindings& b) {
+     open_ = true;
+     awaiting_ = false;
+     dirty_ = false;
+-    row_ = kFirstBinding;
++    page_ = settings_.empty() ? Page::Controller : Page::Settings;
++    row_ = settings_.empty() ? kFirstBinding : 0;
++}
++
++void InputMenu::set_settings(std::vector<MenuSetting> settings) {
++    settings_ = std::move(settings);
++    if (!open_)
++        return;
++    if (page_ == Page::Settings && settings_.empty()) {
++        page_ = Page::Controller;
++        row_ = kFirstBinding;
++    }
++    if (row_ >= row_count())
++        row_ = row_count() - 1;
+ }
+ 
+ DeviceBindings& InputMenu::editing() {
+@@ -42,6 +56,11 @@ void InputMenu::move(int delta) {
+ void InputMenu::adjust(int delta, unsigned device_count) {
+     if (awaiting_ || delta == 0)
+         return;
++    if (page_ == Page::Settings) {
++        if (row_ >= 0 && row_ < settings_rows() && settings_[row_].adjust)
++            settings_[row_].adjust(delta);
++        return;
++    }
+     if (row_ == kDeviceRow) {
+         const int n = static_cast<int>(std::max(1u, device_count));
+         device_ = static_cast<unsigned>((static_cast<int>(device_) + delta % n + n) % n);
+@@ -57,8 +76,26 @@ void InputMenu::adjust(int delta, unsigned device_count) {
+ InputMenu::Action InputMenu::activate() {
+     if (awaiting_)
+         return Action::None;
++    if (page_ == Page::Settings) {
++        if (row_ >= 0 && row_ < settings_rows()) {
++            if (settings_[row_].adjust)
++                settings_[row_].adjust(1);
++            return Action::None;
++        }
++        if (row_ == settings_controller_row()) {
++            page_ = Page::Controller;
++            row_ = kFirstBinding;
++            return Action::None;
++        }
++        return Action::None;
++    }
+     if (row_ == close_row())
+         return Action::Close;
++    if (row_ == back_row()) {
++        page_ = Page::Settings;
++        row_ = 0;
++        return Action::None;
++    }
+     if (row_ == reset_row()) {
+         // Only this device's set, so resetting the keyboard cannot silently discard a pad layout
+         // somebody spent longer on.
+@@ -83,7 +120,10 @@ InputMenu::Action InputMenu::activate() {
+ void InputMenu::back() {
+     if (awaiting_)
+         awaiting_ = false;  // one escape leaves the capture, a second leaves the screen
+-    else
++    else if (page_ == Page::Controller && has_settings()) {
++        page_ = Page::Settings;
++        row_ = 0;
++    } else
+         open_ = false;
+ }
+ 
+@@ -115,78 +155,133 @@ void InputMenu::draw(u32* rgba, unsigned pitch, unsigned width, unsigned height,
+     if (!open_ || !rgba || width == 0 || height == 0)
+         return;
+     const int w = static_cast<int>(width), h = static_cast<int>(height);
+-    // Everything is proportional to the frame, so the screen looks the same at --scale 1 and 4.
+-    const unsigned s = std::max(1u, width / 320u);
+-    const int line = static_cast<int>(text_height(s)) + static_cast<int>(s);
+-    const int pad = static_cast<int>(s) * 6;
++    // Proportional to the frame, so the screen looks the same at --scale 1 and 4. Height caps it
++    // too: a 1280x720 window must not turn the card into something taller than the display.
++    // Proportional to the frame, but capped by its height too: a wide render target must not make
++    // the Chinese rows so tall that only six of eleven fit.
++    const unsigned cell_h = ui_language() == UiLanguage::Chinese ? kTextCellHeight : kCellHeight;
++    unsigned s = std::max(1u, std::min(width / 320u, height / 200u));
++    int line = 0, pad = 0, banner_h = 0, footer_h = 0, card_h = 0, visible = 1;
++    for (;;) {
++        line = static_cast<int>(cell_h) * static_cast<int>(s) + static_cast<int>(s);
++        pad = static_cast<int>(s) * 6;
++        banner_h = line + pad;
++        footer_h = line;
++        // The settings page sizes the card to its rows (no blank band, no clipped footer); the
++        // controller page keeps a 18-row window and scrolls.
++        const int wanted_rows = page_ == Page::Settings ? row_count() : 18;
++        card_h = std::min(h - pad * 5, banner_h + wanted_rows * line + footer_h + pad * 2);
++        const int list_h = card_h - banner_h - footer_h - pad * 2;
++        visible = std::max(1, list_h / std::max(1, line));
++        // The settings page must show every row: scrolling there reads as missing settings. Shrink
++        // to the smallest readable scale before allowing a scroll (the controller page may scroll).
++        if (page_ != Page::Settings || row_count() <= visible || s <= 1)
++            break;
++        --s;
++    }
+ 
+     fill_rect(rgba, pitch, width, height, 0, 0, w, h, kUiShade);
+ 
+-    const int card_w = std::min(w - pad * 2, static_cast<int>(s) * 250);
+-    const int rows = row_count();
+-    const int card_h = std::min(h - pad * 2, line * (rows + 5) + pad * 2);
++    const int card_w = std::min(w - pad * 2, static_cast<int>(s) * 270);
+     const int cx = (w - card_w) / 2, cy = (h - card_h) / 2;
+     fill_rect(rgba, pitch, width, height, cx, cy, card_w, card_h, kUiWhite);
+ 
+     // The banner. A plain white block marks it and nothing more: an orange band with white type is
+     // a palette, which nobody owns, while the console's spiral is a registered trademark and
+     // reproducing it in this tool's own UI would be a bad idea however it was drawn.
+-    const int banner_h = line + pad;
+     fill_rect(rgba, pitch, width, height, cx, cy, card_w, banner_h, kUiOrange);
+     const int mark = banner_h / 3;
+     fill_rect(rgba, pitch, width, height, cx + pad, cy + (banner_h - mark) / 2, mark, mark,
+               kUiWhite);
+-    TextStyle banner{kUiWhite, 0, s};
+-    draw_text(rgba, pitch, width, height, cx + pad + mark + pad, cy + pad / 2, "CONTROLLER",
+-              banner);
++    const TextStyle banner{kUiWhite, 0, s};
++    draw_text(rgba, pitch, width, height, cx + pad + mark + pad, cy + pad / 2,
++              tr(page_ == Page::Settings ? "SETTINGS" : "CONTROLLER"), banner);
+ 
+     const int left = cx + pad;
+     const int right = cx + card_w - pad;
+-    int y = cy + banner_h + pad;
++    const int list_top = cy + banner_h + pad;
++    const int list_bottom = cy + card_h - footer_h - pad;
++    const int rows = row_count();
++    const int scroll = std::clamp(row_ - visible / 2, 0, std::max(0, rows - visible));
+ 
+     // One row. The selected row is a full-width orange bar with white type, which is the only
+     // strong colour on the card and so reads as the cursor at a glance.
+     auto row = [&](int index, const std::string& name, const std::string& value) {
+-        const bool sel = index == row_;
+-        if (sel)
++        const int y = list_top + (index - scroll) * line;
++        if (index == row_)
+             fill_rect(rgba, pitch, width, height, left - static_cast<int>(s) * 2,
+                       y - static_cast<int>(s), right - left + static_cast<int>(s) * 4, line,
+                       kUiOrange);
+-        const TextStyle t{sel ? kUiWhite : kUiInk, 0, s};
++        const TextStyle t{index == row_ ? kUiWhite : kUiInk, 0, s};
+         draw_text(rgba, pitch, width, height, left, y, name, t);
+         if (!value.empty()) {
+-            const int vx = right - static_cast<int>(text_width(value, s));
+-            draw_text(rgba, pitch, width, height, vx, y, value, t);
++            std::string v = value;
++            const int room = right - left - static_cast<int>(text_width(name, s)) -
++                             static_cast<int>(s) * 3;
++            while (!v.empty() && static_cast<int>(text_width(v, s)) > room)
++                v.pop_back();
++            if (!v.empty())
++                draw_text(rgba, pitch, width, height,
++                          right - static_cast<int>(text_width(v, s)), y, v, t);
+         }
+-        y += line;
+     };
+ 
+-    const std::string device_name =
++    std::string device_name =
+         device_ < devices.size() ? devices[device_] : std::string("KEYBOARD");
+-    row(kDeviceRow, "DEVICE", "< " + device_name + " >");
+-    row(kDeadzoneRow, "DEAD ZONE", "< " + std::to_string(bindings_.deadzone_percent) + "% >");
+-    row(kRampRow, "TRIGGER RAMP", bindings_.trigger_ramp ? "< ON >" : "< OFF >");
+-
+-    y += static_cast<int>(s) * 2;
+-    fill_rect(rgba, pitch, width, height, left, y, right - left, static_cast<int>(s), kUiGrey);
+-    y += static_cast<int>(s) * 3;
+-
+-    for (unsigned i = 0; i < kPadControlCount; ++i) {
+-        const auto c = static_cast<PadControl>(i);
+-        const int index = kFirstBinding + static_cast<int>(i);
+-        const bool waiting = awaiting_ && index == row_;
+-        row(index, pad_control_label(c), waiting ? "PRESS ANY INPUT" : editing()[c].label());
++    device_name = tr(device_name.c_str());
++    if (page_ == Page::Settings) {
++        for (int i = scroll; i < rows && i < scroll + visible; ++i) {
++            if (i < settings_rows()) {
++                const MenuSetting& st = settings_[i];
++                row(i, tr(st.label.c_str()), st.value ? st.value() : std::string());
++            } else if (i == settings_controller_row()) {
++                row(i, tr("CONTROLLER"), ">");
++            }
++        }
++    } else {
++        for (int i = scroll; i < rows && i < scroll + visible; ++i) {
++            if (i == kDeviceRow) {
++                row(i, tr("DEVICE"), "< " + device_name + " >");
++            } else if (i == kDeadzoneRow) {
++                row(i, tr("DEAD ZONE"),
++                    "< " + std::to_string(bindings_.deadzone_percent) + "% >");
++            } else if (i == kRampRow) {
++                row(i, tr("TRIGGER RAMP"), bindings_.trigger_ramp ? tr("ON") : tr("OFF"));
++            } else if (i >= kFirstBinding && i < reset_row()) {
++                if (i == kFirstBinding)
++                    fill_rect(rgba, pitch, width, height, left,
++                              list_top + (i - scroll) * line - static_cast<int>(s) * 2,
++                              right - left, static_cast<int>(s), kUiGrey);
++                const auto c = static_cast<PadControl>(i - kFirstBinding);
++                const bool waiting = awaiting_ && i == row_;
++                row(i, tr(pad_control_label(c)),
++                    waiting ? tr("PRESS ANY INPUT") : editing()[c].label());
++            } else if (i == reset_row()) {
++                row(i, tr("RESET THIS DEVICE"), "");
++            } else if (i == back_row()) {
++                row(i, tr("BACK TO SETTINGS"), "");
++            } else if (i == close_row()) {
++                row(i, tr("CLOSE"), "");
++            }
++        }
+     }
+ 
+-    y += static_cast<int>(s) * 2;
+-    row(reset_row(), "RESET THIS DEVICE", "");
+-    row(close_row(), "CLOSE", "");
++    // A scrollbar, so a list longer than the card says so instead of silently stopping.
++    if (rows > visible && list_bottom > list_top) {
++        const int tx = cx + card_w - static_cast<int>(s) * 3;
++        const int th = list_bottom - list_top;
++        fill_rect(rgba, pitch, width, height, tx, list_top, static_cast<int>(s), th, kUiGrey);
++        const int thumb_h = std::max(static_cast<int>(s) * 2, th * visible / rows);
++        const int ty = list_top + (th - thumb_h) * scroll / std::max(1, rows - visible);
++        fill_rect(rgba, pitch, width, height, tx, ty, static_cast<int>(s), thumb_h, kUiOrange);
++    }
+ 
+     // The footer says how to work the screen, because the screen is the only place that says it.
+     const TextStyle hint{kUiGrey, 0, s};
+-    const char* help = awaiting_ ? "PRESS AN INPUT TO BIND IT, OR ESCAPE TO CANCEL"
+-                                 : "ARROWS MOVE, RETURN BINDS, ESCAPE CLOSES";
+-    draw_text(rgba, pitch, width, height, left, cy + card_h - line, help, hint);
++    const char* help = awaiting_ ? tr("PRESS AN INPUT TO BIND, ESC CANCELS")
++        : page_ == Page::Settings ? tr("LEFT/RIGHT CHANGE  ENTER  ESC CLOSES")
++                                  : tr("ARROWS MOVE  ENTER BINDS  ESC CLOSES");
++    draw_text(rgba, pitch, width, height, left, cy + card_h - footer_h, help, hint);
+ }
+ 
+ }  // namespace dream::render
+diff --git a/engine/render/src/overlay.cpp b/engine/render/src/overlay.cpp
+index a9f0841..9106139 100644
+--- a/engine/render/src/overlay.cpp
++++ b/engine/render/src/overlay.cpp
+@@ -3,6 +3,9 @@
+ #include <algorithm>
+ #include <array>
+ #include <cctype>
++#include <cstdint>
++
++#include "cjk_font.h"
+ 
+ namespace dream::render {
+ namespace {
+@@ -99,14 +102,62 @@ u32 blend(u32 dst, u32 src) {
+ 
+ }  // namespace
+ 
++namespace {
++
++// One UTF-8 code point, or U+FFFD for a malformed sequence. `i` is advanced either way, so a
++// broken string can never stall the loop.
++std::uint32_t decode_utf8(std::string_view text, std::size_t& i) {
++    const unsigned char c = static_cast<unsigned char>(text[i]);
++    if (c < 0x80) {
++        ++i;
++        return c;
++    }
++    unsigned extra = 0;
++    std::uint32_t cp = 0;
++    if ((c & 0xE0u) == 0xC0u) {
++        extra = 1;
++        cp = c & 0x1Fu;
++    } else if ((c & 0xF0u) == 0xE0u) {
++        extra = 2;
++        cp = c & 0x0Fu;
++    } else if ((c & 0xF8u) == 0xF0u) {
++        extra = 3;
++        cp = c & 0x07u;
++    } else {
++        ++i;
++        return 0xFFFD;
++    }
++    if (i + extra >= text.size()) {
++        i = text.size();
++        return 0xFFFD;
++    }
++    for (unsigned k = 1; k <= extra; ++k) {
++        const unsigned char cc = static_cast<unsigned char>(text[i + k]);
++        if ((cc & 0xC0u) != 0x80u) {
++            i += k;
++            return 0xFFFD;
++        }
++        cp = (cp << 6) | (cc & 0x3Fu);
++    }
++    i += extra + 1;
++    return cp;
++}
++
++}  // namespace
++
+ unsigned text_width(std::string_view text, unsigned scale) {
+     if (scale == 0)
+         return 0;
+-    return static_cast<unsigned>(text.size()) * kCellWidth * scale;
++    unsigned cells = 0;
++    for (std::size_t i = 0; i < text.size();) {
++        const std::uint32_t cp = decode_utf8(text, i);
++        cells += cp < 0x80 ? kCellWidth : kCjkCell;
++    }
++    return cells * scale;
+ }
+ 
+ unsigned text_height(unsigned scale) {
+-    return kCellHeight * scale;
++    return kTextCellHeight * scale;
+ }
+ 
+ void fill_rect(u32* rgba, unsigned pitch, unsigned width, unsigned height, int x, int y, int w,
+@@ -134,19 +185,52 @@ void draw_text(u32* rgba, unsigned pitch, unsigned width, unsigned height, int x
+                   static_cast<int>(text_width(text, style.scale)) + s,
+                   static_cast<int>(text_height(style.scale)) + s, style.bg);
+     }
++    // ASCII keeps its 6x8 cell. In a mixed label it is centred in the 16-pixel line so "HUD 布局"
++    // shares a baseline; a pure-ASCII line stays top-aligned, as the counter always was.
++    bool has_cjk = false;
++    for (std::size_t i = 0; i < text.size();) {
++        if (decode_utf8(text, i) >= 0x80) {
++            has_cjk = true;
++            break;
++        }
++    }
++    const int ascii_y =
++        y + (has_cjk ? (static_cast<int>(kTextCellHeight) - static_cast<int>(kCellHeight)) / 2 * s
++                     : 0);
+     int pen = x;
+-    for (const char c : text) {
+-        const Glyph* g = find_glyph(c);
++    for (std::size_t i = 0; i < text.size();) {
++        const std::uint32_t cp = decode_utf8(text, i);
++        if (cp < 0x80) {
++            const Glyph* g = find_glyph(static_cast<char>(cp));
++            if (g) {
++                for (unsigned row = 0; row < kGlyphHeight; ++row)
++                    for (unsigned col = 0; col < kGlyphWidth; ++col) {
++                        if (g->rows[row][col] != '#')
++                            continue;
++                        fill_rect(rgba, pitch, width, height, pen + static_cast<int>(col) * s,
++                                  ascii_y + static_cast<int>(row) * s, s, s, style.fg);
++                    }
++            }
++            pen += static_cast<int>(kCellWidth) * s;
++            continue;
++        }
++        const CjkGlyph* g = find_cjk(cp);
+         if (g) {
+-            for (unsigned row = 0; row < kGlyphHeight; ++row)
+-                for (unsigned col = 0; col < kGlyphWidth; ++col) {
+-                    if (g->rows[row][col] != '#')
++            for (unsigned row = 0; row < kCjkCell; ++row)
++                for (unsigned col = 0; col < kCjkCell; ++col) {
++                    if ((g->rows[row] & (0x8000u >> col)) == 0)
+                         continue;
+                     fill_rect(rgba, pitch, width, height, pen + static_cast<int>(col) * s,
+                               y + static_cast<int>(row) * s, s, s, style.fg);
+                 }
++        } else {
++            // A hollow box says "this font has no glyph" without silently dropping the character.
++            fill_rect(rgba, pitch, width, height, pen, y, static_cast<int>(kCjkCell) * s, s,
++                      style.fg);
++            fill_rect(rgba, pitch, width, height, pen, y + static_cast<int>(kCjkCell) * s - s,
++                      static_cast<int>(kCjkCell) * s, s, style.fg);
+         }
+-        pen += static_cast<int>(kCellWidth) * s;
++        pen += static_cast<int>(kCjkCell) * s;
+     }
+ }
+ 
 diff --git a/engine/render/src/texture.cpp b/engine/render/src/texture.cpp
 index 95f1beb..62e047a 100644
 --- a/engine/render/src/texture.cpp
@@ -331,6 +1022,154 @@ index 95f1beb..62e047a 100644
          default:
              return 0;
      }
+diff --git a/engine/render/src/ui_text.cpp b/engine/render/src/ui_text.cpp
+new file mode 100644
+index 0000000..7e2d55d
+--- /dev/null
++++ b/engine/render/src/ui_text.cpp
+@@ -0,0 +1,88 @@
++#include "dream/render/ui_text.h"
++
++#include <cctype>
++#include <cstdlib>
++#include <cstring>
++
++#if defined(_WIN32)
++#ifndef WIN32_LEAN_AND_MEAN
++#define WIN32_LEAN_AND_MEAN
++#endif
++#include <windows.h>
++#endif
++
++namespace dream::render {
++namespace {
++
++struct Entry {
++    const char* english;
++    const char* chinese;
++};
++
++constexpr Entry kEntries[] = {
++#define TR(english, chinese) {english, chinese},
++#include "ui_text_strings.inc"
++#undef TR
++};
++
++UiLanguage g_language = UiLanguage::English;
++
++bool starts_with_ci(const char* text, const char* prefix) {
++    if (!text || !prefix)
++        return false;
++    for (; *prefix; ++text, ++prefix)
++        if (std::tolower(static_cast<unsigned char>(*text)) !=
++            std::tolower(static_cast<unsigned char>(*prefix)))
++            return false;
++    return true;
++}
++
++}  // namespace
++
++UiLanguage ui_language() noexcept {
++    return g_language;
++}
++
++void set_ui_language(UiLanguage language) noexcept {
++    g_language = language;
++}
++
++const char* tr(const char* english) noexcept {
++    if (!english)
++        return "";
++    if (g_language == UiLanguage::English)
++        return english;
++    for (const Entry& e : kEntries)
++        if (std::strcmp(e.english, english) == 0)
++            return e.chinese;
++    return english;
++}
++
++UiLanguage system_ui_language() noexcept {
++#if defined(_WIN32)
++    const LANGID id = GetUserDefaultUILanguage();
++    if (PRIMARYLANGID(id) == LANG_CHINESE)
++        return UiLanguage::Chinese;
++#else
++    const char* lang = std::getenv("LC_ALL");
++    if (!lang || !*lang)
++        lang = std::getenv("LC_MESSAGES");
++    if (!lang || !*lang)
++        lang = std::getenv("LANG");
++    if (starts_with_ci(lang, "zh"))
++        return UiLanguage::Chinese;
++#endif
++    return UiLanguage::English;
++}
++
++UiLanguage ui_language_from_setting(const std::string& value) noexcept {
++    if (value == "zh" || value == "cn" || value == "chinese" || value == "中文")
++        return UiLanguage::Chinese;
++    return UiLanguage::English;
++}
++
++const char* ui_language_setting(UiLanguage language) noexcept {
++    return language == UiLanguage::Chinese ? "zh" : "en";
++}
++
++}  // namespace dream::render
+diff --git a/engine/render/src/ui_text_strings.inc b/engine/render/src/ui_text_strings.inc
+new file mode 100644
+index 0000000..1403f02
+--- /dev/null
++++ b/engine/render/src/ui_text_strings.inc
+@@ -0,0 +1,48 @@
++// The UI's English/Chinese pairs. Kept as data (not code) so tools/gen_cjk_font.py can read the
++// same table when it builds the bitmap atlas: every Chinese character used here is in the font.
++TR("SETTINGS", "设置")
++TR("CONTROLLER", "控制器")
++TR("DEVICE", "设备")
++TR("DEAD ZONE", "死区")
++TR("TRIGGER RAMP", "扳机曲线")
++TR("RESET THIS DEVICE", "重置此设备")
++TR("BACK TO SETTINGS", "返回设置")
++TR("CLOSE", "关闭")
++TR("KEYBOARD", "键盘")
++TR("GAMEPAD", "手柄")
++TR("PRESS ANY INPUT", "按下任意输入")
++TR("PRESS AN INPUT TO BIND, ESC CANCELS", "按下输入以绑定, ESC 取消")
++TR("LEFT/RIGHT CHANGE  ENTER  ESC CLOSES", "左右调整  回车  ESC 关闭")
++TR("ARROWS MOVE  ENTER BINDS  ESC CLOSES", "方向键移动  回车绑定  ESC 关闭")
++TR("START", "开始")
++TR("D-PAD UP", "方向上")
++TR("D-PAD DOWN", "方向下")
++TR("D-PAD LEFT", "方向左")
++TR("D-PAD RIGHT", "方向右")
++TR("L TRIGGER", "左扳机")
++TR("R TRIGGER", "右扳机")
++TR("STICK UP", "摇杆上")
++TR("STICK DOWN", "摇杆下")
++TR("STICK LEFT", "摇杆左")
++TR("STICK RIGHT", "摇杆右")
++TR("LANGUAGE", "语言")
++TR("CUTSCENE BARS", "过场黑边")
++TR("RESOLUTION", "分辨率")
++TR("ASPECT", "画面比例")
++TR("HUD LAYOUT", "HUD 布局")
++TR("FULLSCREEN", "全屏")
++TR("RUMBLE", "震动")
++TR("VOLUME", "音量")
++TR("SOUND CLIP", "音频限幅")
++TR("ON", "开")
++TR("OFF", "关")
++TR("ORIGINAL", "原始")
++TR("EXPANDED", "扩展")
++TR("EDGES", "边缘")
++TR("CENTRE", "居中")
++TR("CENTRED", "居中")
++TR("SOFTENED", "柔和")
++TR("ENGLISH", "英文")
++TR("CHINESE", "中文")
++TR("NEXT START", "下次启动")
++TR("NOT APPLIED", "未应用")
 diff --git a/engine/render/src/vk/renderer.cpp b/engine/render/src/vk/renderer.cpp
 index 4c03034..0f798fe 100644
 --- a/engine/render/src/vk/renderer.cpp
@@ -444,6 +1283,171 @@ index e38e63e..a75ba21 100644
      std::vector<u32> pixels;
      REQUIRE(decode_framebuffer(info, vram.data(), vram.size(), pixels));
      CHECK((pixels[0] & 0xFFu) == 0x30u);
+diff --git a/engine/render/tests/test_input_menu.cpp b/engine/render/tests/test_input_menu.cpp
+index e3100ee..b55e2cc 100644
+--- a/engine/render/tests/test_input_menu.cpp
++++ b/engine/render/tests/test_input_menu.cpp
+@@ -133,8 +133,30 @@ TEST_CASE("reset restores one device, not both") {
+     CHECK(m.bindings().gamepad[PadControl::A].text() == "button:a");
+ }
+ 
+-TEST_CASE("drawing clips and does not care about tiny frames") {
+-    // The card is sized from the frame, and a window being dragged to nothing must not fall over.
++TEST_CASE("the settings page comes first and the controller page is reachable") {
++    InputMenu m;
++    int adjusted = 0;
++    m.set_settings({{"LANGUAGE", [] { return std::string("中文"); },
++                     [&adjusted](int d) { adjusted += d; }}});
++    CHECK(m.has_settings());
++    m.open(Bindings::defaults());
++    CHECK(m.activate() == InputMenu::Action::None);  // a setting row adjusts rather than closes
++    CHECK(adjusted == 1);
++    CHECK(m.is_open());
++    m.move(1);  // the CONTROLLER row after the one setting
++    CHECK(m.activate() == InputMenu::Action::None);
++    // Controller page: the device row is three rows above the first binding, as before.
++    m.move(-3);
++    m.adjust(1, 2);
++    CHECK(m.device() == 1);
++    // Escape from the controller page returns to the settings page, a second escape closes it.
++    m.back();
++    CHECK(m.is_open());
++    m.back();
++    CHECK_FALSE(m.is_open());
++}
++
++TEST_CASE("drawing clips and does not care about tiny frames") {    // The card is sized from the frame, and a window being dragged to nothing must not fall over.
+     InputMenu m = opened();
+     std::vector<std::uint32_t> buf(64 * 48, 0xFF000000u);
+     const std::vector<std::string> devices{"KEYBOARD", "TEST PAD"};
+diff --git a/engine/render/tests/test_overlay.cpp b/engine/render/tests/test_overlay.cpp
+index c18486d..6035c8b 100644
+--- a/engine/render/tests/test_overlay.cpp
++++ b/engine/render/tests/test_overlay.cpp
+@@ -57,7 +57,7 @@ TEST_CASE("scaling is whole pixels, and advances by whole cells") {
+     CHECK_FALSE(lit(c, 8, 0));
+     CHECK(text_width("I", 2) == kCellWidth * 2);
+     CHECK(text_width("II", 2) == 2 * kCellWidth * 2);
+-    CHECK(text_height(2) == kCellHeight * 2);
++    CHECK(text_height(2) == kTextCellHeight * 2);
+ }
+ 
+ TEST_CASE("width does not depend on which characters are in the string") {
+@@ -65,6 +65,9 @@ TEST_CASE("width does not depend on which characters are in the string") {
+     // character costs a blank cell rather than nothing.
+     CHECK(text_width("60.0 FPS", 2) == text_width("59.8 FPS", 2));
+     CHECK(text_width("~~~", 2) == text_width("ABC", 2));
++    // A CJK glyph is a 16x16 cell, so a mixed label measures both widths.
++    CHECK(text_width("设置", 2) == 2 * kCjkCell * 2);
++    CHECK(text_width("A设", 1) == kCellWidth + kCjkCell);
+     auto c = canvas();
+     draw_text(c.data(), kW, kW, kH, 0, 0, "~I", TextStyle{kWhite, 0, 1});
+     CHECK(lit(c, kCellWidth + 2, 1));  // the I is in the second cell, not the first
+diff --git a/engine/render/tools/gen_cjk_font.py b/engine/render/tools/gen_cjk_font.py
+new file mode 100644
+index 0000000..e86b7ca
+--- /dev/null
++++ b/engine/render/tools/gen_cjk_font.py
+@@ -0,0 +1,99 @@
++#!/usr/bin/env python3
++"""Generate the CJK bitmap atlas used by the engine's UI text.
++
++The UI's Chinese strings live in engine/render/src/ui_text_strings.inc. This script collects every
++non-ASCII character from them, takes the 16x16 glyphs from GNU Unifont's .hex distribution, and
++writes engine/render/src/cjk_font.cpp.
++
++Unifont is used because it is a real bitmap font (no rasteriser at build time), covers all of
++CJK, and is GPLv2+ with the font embedding exception, which is compatible with this engine. See
++engine/third_party/unifont/README.md.
++
++Usage:
++    python engine/render/tools/gen_cjk_font.py --hex unifont-16.0.04.hex
++
++The .hex file is not checked in (it is several MB). Download it from
++https://unifoundry.com/unifont/ .
++"""
++import argparse
++import os
++import re
++import sys
++
++TR = re.compile(r'TR\("((?:[^"\\]|\\.)*)",\s*"((?:[^"\\]|\\.)*)"\)')
++
++
++def main():
++    here = os.path.dirname(os.path.abspath(__file__))
++    src = os.path.join(here, '..', 'src')
++    inc = os.path.join(src, 'ui_text_strings.inc')
++    ap = argparse.ArgumentParser()
++    ap.add_argument('--hex', required=True, help='unifont .hex file')
++    ap.add_argument('--out', default=os.path.join(src, 'cjk_font.cpp'))
++    args = ap.parse_args()
++
++    text = open(inc, encoding='utf-8').read()
++    chars = set()
++    for m in TR.finditer(text):
++        # The Chinese side is the one that is not plain ASCII; a mixed label ("HUD LAYOUT")
++        # only contributes its non-ASCII characters.
++        for ch in m.group(2):
++            if ord(ch) > 0x7F:
++                chars.add(ch)
++    if not chars:
++        sys.exit('no CJK characters in ' + inc)
++
++    glyphs = {}
++    with open(args.hex, encoding='utf-8') as f:
++        for line in f:
++            line = line.strip()
++            if not line or ':' not in line:
++                continue
++            code, bits = line.split(':', 1)
++            glyphs[int(code, 16)] = bits
++
++    missing = [ch for ch in chars if ord(ch) not in glyphs]
++    if missing:
++        sys.exit('Unifont has no glyph for: ' + ' '.join('%s(U+%04X)' % (c, ord(c)) for c in missing))
++
++    rows_by_cp = {}
++    for ch in sorted(chars, key=ord):
++        cp = ord(ch)
++        bits = glyphs[cp]
++        if len(bits) == 64:          # 16x16: 16 rows of 2 bytes (4 hex digits per row)
++            rows = [int(bits[i * 4:i * 4 + 4], 16) for i in range(16)]
++        elif len(bits) == 32:        # 8x16: 16 rows of 1 byte, left half
++            rows = [int(bits[i * 2:i * 2 + 2], 16) for i in range(16)]
++        else:
++            sys.exit('unexpected Unifont glyph width for U+%04X: %d hex digits' % (cp, len(bits)))
++        rows_by_cp[cp] = rows
++
++    with open(args.out, 'w', encoding='utf-8', newline='\n') as f:
++        f.write('// Generated by engine/render/tools/gen_cjk_font.py from GNU Unifont 16.0.04\n')
++        f.write('// (GPLv2+ with the font embedding exception; see engine/third_party/unifont/).\n')
++        f.write('// Do not edit by hand: add strings to ui_text_strings.inc and regenerate.\n')
++        f.write('#include "cjk_font.h"\n\n')
++        f.write('namespace dream::render {\n\n')
++        f.write('const CjkGlyph kCjkGlyphs[] = {\n')
++        for cp in sorted(rows_by_cp):
++            rows = ', '.join('0x%04X' % r for r in rows_by_cp[cp])
++            f.write('    {0x%04Xu, {%s}},  // %s\n' % (cp, rows, chr(cp)))
++        f.write('};\n')
++        f.write('const std::size_t kCjkGlyphCount = sizeof(kCjkGlyphs) / sizeof(kCjkGlyphs[0]);\n\n')
++        f.write('const CjkGlyph* find_cjk(std::uint32_t codepoint) noexcept {\n')
++        f.write('    std::size_t lo = 0, hi = kCjkGlyphCount;\n')
++        f.write('    while (lo < hi) {\n')
++        f.write('        const std::size_t mid = lo + (hi - lo) / 2;\n')
++        f.write('        if (kCjkGlyphs[mid].codepoint < codepoint)\n')
++        f.write('            lo = mid + 1;\n')
++        f.write('        else\n')
++        f.write('            hi = mid;\n')
++        f.write('    }\n')
++        f.write('    return lo < kCjkGlyphCount && kCjkGlyphs[lo].codepoint == codepoint '
++                '? &kCjkGlyphs[lo] : nullptr;\n')
++        f.write('}\n\n}  // namespace dream::render\n')
++    print('wrote %s: %d glyph(s) from %d character(s)' % (args.out, len(rows_by_cp), len(chars)))
++
++
++if __name__ == '__main__':
++    main()
 diff --git a/engine/runtime/CMakeLists.txt b/engine/runtime/CMakeLists.txt
 index f5c2c39..e2154de 100644
 --- a/engine/runtime/CMakeLists.txt
@@ -457,7 +1461,7 @@ index f5c2c39..e2154de 100644
    src/hle/bios.cpp
    src/maple/maple.cpp
 diff --git a/engine/runtime/boot/boot_main.cpp b/engine/runtime/boot/boot_main.cpp
-index 4888b5f..e84737c 100644
+index 4888b5f..04c8027 100644
 --- a/engine/runtime/boot/boot_main.cpp
 +++ b/engine/runtime/boot/boot_main.cpp
 @@ -31,6 +31,7 @@
@@ -476,7 +1480,15 @@ index 4888b5f..e84737c 100644
  #ifdef DREAM_WITH_AUDIO
  #include "dream/audio/sink.h"
  #endif
-@@ -109,6 +111,12 @@ void print_guest_backtrace() {
+@@ -59,6 +61,7 @@
+ #include "dream/render/framebuffer.h"
+ #include "dream/render/interpolate.h"
+ #include "dream/render/input_menu.h"
++#include "dream/render/ui_text.h"
+ #include "dream/render/overlay.h"
+ #include "dream/render/vk/offscreen.h"
+ #include "dream/render/vk/present.h"
+@@ -109,6 +112,12 @@ void print_guest_backtrace() {
  #endif
  }
  
@@ -489,18 +1501,20 @@ index 4888b5f..e84737c 100644
  #ifdef DREAM_WITH_RENDERER
  // The windowed mode (WP2.3 step 6). Nothing here is constructed without --window, so the default
  // run stays exactly as headless as it was, which is what CI builds and what the emitter's
-@@ -502,6 +510,10 @@ struct Live {
+@@ -502,6 +511,12 @@ struct Live {
          }
          write_back();
          ++rendered;
 +        // A render into the buffer the guest wrote (the one being scanned out) replaces its
 +        // pixels from the renderer's point of view; the next vblank shows the rendered image.
-+        if (guest_display && target_address == guest_display_address)
++        if (guest_display && target_address == guest_display_address) {
 +            guest_display = false;
++            guest_mask.clear();
++        }
      }
  
      // True for a buffer the renderer has drawn into at some point. A title alternates between two
-@@ -546,8 +558,19 @@ struct Live {
+@@ -546,8 +561,19 @@ struct Live {
          // DREAM_NO_WRITEBACK_INVALIDATE holds the cache across the write, to tell a texture that
          // went wrong here apart from one that was already wrong: if the picture does not change,
          // the fault is not in this step.
@@ -522,7 +1536,7 @@ index 4888b5f..e84737c 100644
      }
  
      // Window events and pad state, once per frame (dreamcomp). The vblank hook calls this after
-@@ -579,7 +602,31 @@ struct Live {
+@@ -579,7 +605,48 @@ struct Live {
          // than a copy of it squeezed back through the guest's pixel format. This is also what makes
          // --scale visible: the window gets the full rendered resolution.
          // Not while a rebuilt target waits for its first render: its image is not drawn yet.
@@ -536,9 +1550,26 @@ index 4888b5f..e84737c 100644
 +        if (described && fb.enabled &&
 +            std::getenv("DREAM_NO_GUEST_FRAMEBUFFER") == nullptr) {
 +            const std::uint32_t span = dream::render::framebuffer_span_bytes(fb);
-+            if (memory_.guest_vram_dirty_view32(fb.address, fb.address + span)) {
-+                guest_display = true;
++            const std::uint32_t chunks = (span + 0xFFFu) >> 12;
++            if (fb.address != guest_display_address) {
++                guest_display = false;
++                guest_mask.clear();
 +                guest_display_address = fb.address;
++            }
++            if (guest_mask.size() != chunks)
++                guest_mask.assign(chunks, 0);
++            guest_mask_span = span;
++            bool wrote = false;
++            memory_.take_guest_vram_dirty_view32(
++                fb.address, fb.address + span, [&](std::uint32_t s, std::uint32_t e) {
++                    wrote = true;
++                    const std::uint32_t first = (s - fb.address) / 4096u;
++                    const std::uint32_t last = (e - 1u - fb.address) / 4096u;
++                    for (std::uint32_t i = first; i <= last && i < chunks; ++i)
++                        guest_mask[i] = 1;
++                });
++            if (wrote) {
++                guest_display = true;
 +                if (std::getenv("DREAM_TRACE_FBWRITE"))
 +                    std::fprintf(stderr,
 +                                 "guest framebuffer write: frame %llu, display %08x (%ux%u), "
@@ -555,7 +1586,63 @@ index 4888b5f..e84737c 100644
          if (from_renderer) {
              shown = fb;
              shown.width = offscreen.width();
-@@ -1104,6 +1151,12 @@ struct Live {
+@@ -588,6 +655,41 @@ struct Live {
+         } else if (described && fb.enabled &&
+                    dream::render::decode_framebuffer(fb, memory_.vram(),
+                                                      dream::mem::DcMemory::kVramSize, pixels)) {
++            // A frame the guest wrote itself, composed with the last rendered image: the guest's
++            // chunks win, the rendered image fills the rest. Without a rendered image for this
++            // buffer (another buffer on screen, or nothing rendered since reset) the decoded guest
++            // frame is all there is. 24-bit pixels pack four to three words, where the byte-offset
++            // test below does not describe the pixel positions; those keep the decoded frame.
++            if (guest_draws && target_address == fb.address && offscreen.has_frame() &&
++                fb.format != dream::render::FramebufferFormat::Rgb888 &&
++                guest_mask.size() == ((guest_mask_span + 0xFFFu) >> 12)) {
++                const std::uint32_t* rendered = offscreen.pixels();
++                if (rendered != nullptr) {
++                    if (std::getenv("DREAM_TRACE_FBWRITE"))
++                        std::fprintf(stderr,
++                                     "composite: frame %llu, display %08x, %ux%u guest over "
++                                     "%ux%u rendered\n",
++                                     static_cast<unsigned long long>(frame), fb.address, fb.width,
++                                     fb.height, offscreen.width(), offscreen.height());
++                    const std::uint32_t rw = offscreen.width(), rh = offscreen.height();
++                    const std::uint32_t bpp =
++                        dream::render::framebuffer_bytes_per_pixel(fb.format);
++                    const std::uint32_t row_bytes = (fb.width + fb.modulus) * bpp;
++                    for (std::uint32_t y = 0; y < fb.height; ++y) {
++                        const std::uint32_t ry = static_cast<std::uint32_t>(
++                            static_cast<std::uint64_t>(y) * rh / fb.height);
++                        const std::uint32_t* rrow = rendered + static_cast<std::size_t>(ry) * rw;
++                        for (std::uint32_t x = 0; x < fb.width; ++x) {
++                            const std::uint32_t off = y * row_bytes + x * bpp;
++                            if (off < guest_mask_span && guest_mask[off >> 12] != 0)
++                                continue;  // the guest wrote this pixel
++                            const std::uint32_t rx = static_cast<std::uint32_t>(
++                                static_cast<std::uint64_t>(x) * rw / fb.width);
++                            pixels[static_cast<std::size_t>(y) * fb.width + x] = rrow[rx];
++                        }
++                    }
++                }
++            }
+             shown = fb;
+             have_frame = true;
+             ++decoded_frames;
+@@ -795,6 +897,13 @@ struct Live {
+     // never take away the way back out. Called once per poll, running or paused.
+     void pump_menu() {
+         using dream::render::vk::Control;
++        // The language chosen in the settings screen (or by the launcher) applies to the engine's
++        // own UI. With no setting, the host language chosen at startup stands.
++        if (auto& hc = dream::host::host_controls(); hc.get_setting) {
++            const std::string lang = hc.get_setting("ui_language");
++            if (!lang.empty())
++                dream::render::set_ui_language(dream::render::ui_language_from_setting(lang));
++        }
+         // Escape does two things a keystroke apart: leave the screen, then end the run. The key has
+         // to be let go before it means the second one. Without this, closing the screen with escape
+         // re-arms quit under a finger that is still down, and one key repeat ends the run -- which
+@@ -1104,6 +1213,17 @@ struct Live {
      std::uint64_t rendered = 0, written_back = 0, presented = 0, palette_changes = 0,
                    decoded_frames = 0, backgrounds = 0;
      std::uint32_t target_address = 0;
@@ -565,10 +1652,15 @@ index 4888b5f..e84737c 100644
 +    // logo once, but the video hardware keeps scanning it out until something replaces it.
 +    bool guest_display = false;
 +    std::uint32_t guest_display_address = 0;
++    // 1 per 4 KB chunk of the displayed framebuffer (32-bit-view bytes): the guest has written
++    // that chunk since the renderer last drew into this buffer. Composition uses it to keep the
++    // rendered pixels where the guest did not write, instead of replacing the whole frame.
++    std::vector<std::uint8_t> guest_mask;
++    std::uint32_t guest_mask_span = 0;
      std::uint64_t guest_frame = 0;
      std::vector<std::uint32_t> last_stream;
      unsigned screenshots = 0, captures = 0;
-@@ -1175,7 +1228,8 @@ std::string report_text(dream::System& sys, dream::hle::Bios& bios, const dream:
+@@ -1175,7 +1295,8 @@ std::string report_text(dream::System& sys, dream::hle::Bios& bios, const dream:
                          const char* stop, double host_seconds, const std::vector<char>& image,
                          std::uint32_t image_base, const dream::maple::Bus& maple,
                          const dream::maple::Controller* pad_ptr,
@@ -578,7 +1670,7 @@ index 4888b5f..e84737c 100644
                          const dream::holly::G2Dma& g2, const dream::holly::SysBlock& sb,
                          const dream::sh4::Dmac& dmac) {
      std::string s;
-@@ -1236,14 +1290,15 @@ std::string report_text(dream::System& sys, dream::hle::Bios& bios, const dream:
+@@ -1236,14 +1357,15 @@ std::string report_text(dream::System& sys, dream::hle::Bios& bios, const dream:
                        l.polygons, l.sprites, l.modvols, l.vertices, l.ends);
          s += buf;
      }
@@ -601,7 +1693,7 @@ index 4888b5f..e84737c 100644
          s += buf;
      }
      {
-@@ -1567,7 +1622,11 @@ void usage(const char* argv0, std::FILE* out) {
+@@ -1567,7 +1689,11 @@ void usage(const char* argv0, std::FILE* out) {
          "                         [disc] image. Without an extracted [binary] path the boot\n"
          "                         file is read off this disc and checked against\n"
          "                         [disc] sha1_1st_read.\n"
@@ -613,7 +1705,7 @@ index 4888b5f..e84737c 100644
          "  --mod DIR              serve DIR's files in place of the disc's (repeatable; the first\n"
          "                         --mod providing a file wins; dreamcomp docs/MODS.md)\n"
          "  --rumble N             controller rumble strength, 0 (off) to 100 percent (default)\n"
-@@ -1730,6 +1789,8 @@ int main(int argc, char** argv) {
+@@ -1730,6 +1856,8 @@ int main(int argc, char** argv) {
                                        // start on a synthetic one.
      std::string language = "english";  // --language NAME (dreamcomp): the console's language
      const char* disc_override = nullptr;  // --disc FILE (dreamcomp): the image, overriding [disc]
@@ -622,7 +1714,7 @@ index 4888b5f..e84737c 100644
      float render_aspect = 0.0f;           // --render-aspect A (dreamcomp): render target shape
      // --mod DIR (dreamcomp, repeatable): file-replacement mod roots layered over the disc
      // (gdrom/mod_disc.h); the first root providing a file wins.
-@@ -1741,9 +1802,7 @@ int main(int argc, char** argv) {
+@@ -1741,9 +1869,7 @@ int main(int argc, char** argv) {
      bool interpolate_frames = false;      // --interpolate (dreamcomp): a blended frame between renders
      bool interpolate_auto = false;        // --interpolate-auto: only on displays above 60 Hz
      bool sync_display = false;            // --sync-display (dreamcomp): pace at the display's rate
@@ -633,7 +1725,7 @@ index 4888b5f..e84737c 100644
      std::string dump_vram;            // --dump-vram FILE: video memory and the PVR registers, so
                                        // the renderer's tools can decode a capture's textures
      std::uint64_t dump_ta_frame = 0;  // --dump-ta-frame N: which render to capture (default: the
-@@ -1863,6 +1922,10 @@ int main(int argc, char** argv) {
+@@ -1863,6 +1989,10 @@ int main(int argc, char** argv) {
              flash_dump = argv[++i];
          } else if (!std::strcmp(argv[i], "--disc") && i + 1 < argc)
              disc_override = argv[++i];
@@ -644,7 +1736,7 @@ index 4888b5f..e84737c 100644
          else if (!std::strcmp(argv[i], "--mod") && i + 1 < argc)
              mod_roots.emplace_back(argv[++i]);
          else if (!std::strcmp(argv[i], "--rumble") && i + 1 < argc)
-@@ -1872,7 +1935,17 @@ int main(int argc, char** argv) {
+@@ -1872,7 +2002,17 @@ int main(int argc, char** argv) {
          else if (!std::strcmp(argv[i], "--soft-clip"))
              soft_clip = true;
          else if (!std::strcmp(argv[i], "--vmu") && i + 1 < argc)
@@ -663,7 +1755,7 @@ index 4888b5f..e84737c 100644
          else if (!std::strcmp(argv[i], "--dump-ta-frame") && i + 1 < argc)
              dump_ta_frame = std::strtoull(argv[++i], nullptr, 0);
          else if (!std::strcmp(argv[i], "--dump-ta-at-frame") && i + 1 < argc)
-@@ -1992,13 +2065,36 @@ int main(int argc, char** argv) {
+@@ -1992,13 +2132,36 @@ int main(int argc, char** argv) {
      std::unique_ptr<dream::gdrom::Disc> disc;
      if (disc_override)
          cfg.disc_image = std::filesystem::path(disc_override);
@@ -701,7 +1793,7 @@ index 4888b5f..e84737c 100644
      std::vector<char> bytes;
      if (std::ifstream in{cfg.binary_path, std::ios::binary}) {
          bytes.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
-@@ -2193,9 +2289,34 @@ int main(int argc, char** argv) {
+@@ -2193,9 +2356,34 @@ int main(int argc, char** argv) {
      dream::maple::Bus maple(sys.sched, sys.holly, sys.memory);
      auto pad = std::make_unique<dream::maple::Controller>();
      dream::maple::Controller* pad_ptr = pad.get();
@@ -739,7 +1831,7 @@ index 4888b5f..e84737c 100644
          auto card = std::make_unique<dream::maple::MemoryCard>();
          switch (card->load(vmu)) {
              case dream::maple::CardStatus::Ok:
-@@ -2213,6 +2334,14 @@ int main(int argc, char** argv) {
+@@ -2213,6 +2401,14 @@ int main(int argc, char** argv) {
                      return 2;
                  }
                  card->format();
@@ -754,7 +1846,7 @@ index 4888b5f..e84737c 100644
                  if (!card->save_as(vmu)) {
                      std::fprintf(stderr, "cannot create a memory card at %s\n", vmu.c_str());
                      return 2;
-@@ -2232,25 +2361,9 @@ int main(int argc, char** argv) {
+@@ -2232,25 +2428,9 @@ int main(int argc, char** argv) {
                  std::fprintf(stderr, "cannot read the memory card image %s\n", vmu.c_str());
                  return 2;
          }
@@ -782,7 +1874,7 @@ index 4888b5f..e84737c 100644
      auto sync_ports = [&](unsigned players) {
          for (unsigned port = 1; port < dream::maple::Bus::kPorts; ++port) {
              const bool want = port < players;
-@@ -2304,7 +2417,7 @@ int main(int argc, char** argv) {
+@@ -2304,7 +2484,7 @@ int main(int argc, char** argv) {
              const std::uint64_t f = sys.spg.frames();
              std::uint16_t held = 0;
              for (const auto& [start, bit] : scripted)
@@ -791,7 +1883,149 @@ index 4888b5f..e84737c 100644
                      held |= bit;
              pad_ptr->state.buttons = static_cast<std::uint16_t>(0xFFFFu & ~held);
          }
-@@ -2448,6 +2561,35 @@ int main(int argc, char** argv) {
+@@ -2379,10 +2559,10 @@ int main(int argc, char** argv) {
+         for (auto* e : dream::host::extensions())
+             if (e->wants_overlay())
+                 live->overlays.push_back(e);
++        Live* lp = live.get();
+         if (!live->overlays.empty()) {
+             live->window.set_escape_quits(false);
+             live->window.set_pad_menu_button(false);
+-            Live* lp = live.get();
+             live->window.event_filter = [lp](const void* ev) {
+                 if (lp->menu.is_open())
+                     return false;  // the binding screen keeps its own keys
+@@ -2391,6 +2571,10 @@ int main(int argc, char** argv) {
+                         return true;
+                 return false;
+             };
++        }
++        // Set even without an overlay: the settings screen on the pad's select button reads and
++        // writes these, and the settings page is part of the launcher, not an extension.
++        {
+             auto& hc = dream::host::host_controls();
+             hc.quit = [lp] { lp->window.request_close(); };
+             hc.open_bindings = [lp] {
+@@ -2412,6 +2596,118 @@ int main(int argc, char** argv) {
+                 volume_percent = static_cast<int>(std::clamp(v, 0.0f, 1.0f) * 100.0f + 0.5f);
+             };
+             hc.set_soft_clip = [&soft_clip](bool on) { soft_clip = on; };
++
++            // The settings page. Each row reads and writes settings.ini through the host controls
++            // above; apply_settings is dreamcomp's apply_live, the same path the RmlUi panel uses.
++            auto get_setting = [](const char* key, const char* fallback) {
++                auto& c = dream::host::host_controls();
++                const std::string v = c.get_setting ? c.get_setting(key) : std::string();
++                // A key that is simply absent is the normal case for a fresh settings file; the
++                // fallback is the launcher's default, not just a missing-callback substitute.
++                return v.empty() ? std::string(fallback) : v;
++            };
++            auto set_setting = [](const char* key, const std::string& value) {
++                auto& c = dream::host::host_controls();
++                if (std::getenv("DREAM_MENU_DEBUG"))
++                    std::fprintf(stderr,
++                                 "menu set %s=%s (set=%d apply=%d save=%d)\n", key, value.c_str(),
++                                 c.set_setting ? 1 : 0, c.apply_settings ? 1 : 0,
++                                 c.save_settings ? 1 : 0);
++                if (c.set_setting)
++                    c.set_setting(key, value);
++                if (c.apply_settings)
++                    c.apply_settings();
++                if (c.save_settings)
++                    c.save_settings();
++            };
++            auto get_bool = [get_setting](const char* key, bool fallback) {
++                const std::string v = get_setting(key, fallback ? "true" : "false");
++                return v == "true" || v == "1" || v == "on" || v == "yes";
++            };
++            std::vector<dream::render::MenuSetting> menu_settings;
++            // Chinese Windows starts in Chinese; the LANGUAGE row or settings.ini overrides it.
++            dream::render::set_ui_language(dream::render::system_ui_language());
++            auto toggle_row = [&](const char* label, const char* key, bool fallback) {
++                menu_settings.push_back(dream::render::MenuSetting{
++                    label,
++                    [get_bool, key, fallback] {
++                        return dream::render::tr(get_bool(key, fallback) ? "ON" : "OFF");
++                    },
++                    [get_bool, set_setting, key, fallback](int) {
++                        set_setting(key, get_bool(key, fallback) ? "false" : "true");
++                    }});
++            };
++            auto number_row = [&](const char* label, const char* key, int fallback, int lo, int hi,
++                                  int step, const char* suffix) {
++                menu_settings.push_back(dream::render::MenuSetting{
++                    label,
++                    [get_setting, key, fallback, suffix] {
++                        return get_setting(key, std::to_string(fallback).c_str()) + suffix;
++                    },
++                    [get_setting, set_setting, key, fallback, lo, hi, step](int d) {
++                        int v = std::atoi(
++                            get_setting(key, std::to_string(fallback).c_str()).c_str());
++                        v = std::clamp(v + d * step, lo, hi);
++                        set_setting(key, std::to_string(v));
++                    }});
++            };
++            // LANGUAGE first: on a Chinese host the screen is already Chinese, but the row is how
++            // a player on another host finds it.
++            menu_settings.push_back(dream::render::MenuSetting{
++                "LANGUAGE",
++                [] {
++                    return dream::render::ui_language() == dream::render::UiLanguage::Chinese
++                               ? std::string("中文")
++                               : std::string("ENGLISH");
++                },
++                [set_setting](int) {
++                    using dream::render::UiLanguage;
++                    const UiLanguage next =
++                        dream::render::ui_language() == UiLanguage::Chinese ? UiLanguage::English
++                                                                            : UiLanguage::Chinese;
++                    dream::render::set_ui_language(next);
++                    set_setting("ui_language", dream::render::ui_language_setting(next));
++                }});
++            toggle_row("CUTSCENE BARS", "cinema_bars", true);
++            number_row("RESOLUTION", "scale", 2, 1, 8, 1, "X");
++            menu_settings.push_back(dream::render::MenuSetting{
++                "ASPECT",
++                [get_setting] {
++                    return dream::render::tr(get_setting("aspect", "expanded") == "original"
++                                                 ? "ORIGINAL"
++                                                 : "EXPANDED");
++                },
++                [get_setting, set_setting](int) {
++                    set_setting("aspect", get_setting("aspect", "expanded") == "original"
++                                              ? "expanded"
++                                              : "original");
++                }});
++            menu_settings.push_back(dream::render::MenuSetting{
++                "HUD LAYOUT",
++                [get_setting] {
++                    return dream::render::tr(get_setting("hud_layout", "edges") == "center"
++                                                 ? "CENTRE"
++                                                 : "EDGES");
++                },
++                [get_setting, set_setting](int) {
++                    set_setting("hud_layout", get_setting("hud_layout", "edges") == "center"
++                                                  ? "edges"
++                                                  : "center");
++                }});
++            toggle_row("FULLSCREEN", "fullscreen", false);
++            number_row("RUMBLE", "rumble", 100, 0, 100, 10, "%");
++            number_row("VOLUME", "volume", 100, 0, 100, 10, "%");
++            menu_settings.push_back(dream::render::MenuSetting{
++                "SOUND CLIP",
++                [get_setting] {
++                    return dream::render::tr(get_setting("clip", "hard") == "soft"
++                                                 ? "SOFTENED"
++                                                 : "ORIGINAL");
++                },
++                [get_setting, set_setting](int) {
++                    set_setting("clip", get_setting("clip", "hard") == "soft" ? "hard" : "soft");
++                }});
++            lp->menu.set_settings(std::move(menu_settings));
+         }
+         if (rumble_percent != 100)
+             std::printf("rumble: %d%%\n", rumble_percent);
+@@ -2448,6 +2744,35 @@ int main(int argc, char** argv) {
                                   due = std::chrono::steady_clock::time_point{}]() mutable {
              if (previous_vblank)
                  previous_vblank();
@@ -827,7 +2061,35 @@ index 4888b5f..e84737c 100644
              const auto vblank_at = std::chrono::steady_clock::now();
              auto& sync = live->sync;
              if (live->pacing.input_read.time_since_epoch().count() != 0 &&
-@@ -3151,7 +3293,7 @@ int main(int argc, char** argv) {
+@@ -2665,8 +2990,26 @@ int main(int argc, char** argv) {
+     // The console's clock. Seeded from the host clock so a title shows the right date, but that
+     // makes two runs of the same build diverge, and a run that cannot be repeated cannot be
+     // compared against another. --rtc-seed fixes it.
++    //
++    // The Dreamcast RTC has no time zone: its value is the player's wall clock, which is why a
++    // VMU timestamp shows the local time. Flycast adds the host's current UTC offset for the same
++    // reason (GetRTC_now in aica_if.cpp); without it a save made at UTC+8 is stamped eight hours
++    // early. The seeded clock stays raw so a fixed seed still means a fixed run.
++    auto host_rtc_seconds = []() -> std::uint32_t {
++        const std::time_t now = std::time(nullptr);
++        std::tm local_tm{}, gmt_tm{};
++#if defined(_WIN32)
++        localtime_s(&local_tm, &now);
++        gmtime_s(&gmt_tm, &now);
++#else
++        localtime_r(&now, &local_tm);
++        gmtime_r(&now, &gmt_tm);
++#endif
++        const std::time_t offset = std::mktime(&local_tm) - std::mktime(&gmt_tm);
++        return static_cast<std::uint32_t>(now + offset);
++    };
+     dream::aica::Rtc aica_rtc((rtc_seed ? static_cast<std::uint32_t>(rtc_seed)
+-                                        : static_cast<std::uint32_t>(std::time(nullptr))) +
++                                        : host_rtc_seconds()) +
+                               dream::aica::Rtc::kUnixEpochOffset);
+     sys.memory.map_mmio(dream::aica::Rtc::kBase, dream::aica::Rtc::kEnd, &aica_rtc);
+     int rtc_tick = -1;
+@@ -3151,7 +3494,7 @@ int main(int argc, char** argv) {
          }
      }
      const std::string text = report_text(sys, bios, pvr, stop, host_s, bytes, cfg.link_address,
@@ -836,7 +2098,7 @@ index 4888b5f..e84737c 100644
      std::fputs(text.c_str(), stdout);
      {
          const std::string rel = suggest_relocations(sys, bytes, cfg.link_address, cfg.load_address,
-@@ -3297,9 +3439,13 @@ LONG WINAPI on_crash(EXCEPTION_POINTERS* ep) {
+@@ -3297,9 +3640,13 @@ LONG WINAPI on_crash(EXCEPTION_POINTERS* ep) {
                       reinterpret_cast<void*>(r->ExceptionInformation[1]));
      std::fprintf(stderr, "\n");
      // The dump: where the bindings live, which every port has and the player can find.
@@ -935,8 +2197,44 @@ index 54cda8e..f6c51cf 100644
      } gd_;
  
      void gd_request(sh4::Ctx& c, ::dream::Memory& m);
+diff --git a/engine/runtime/include/dream/runtime/host_ext.h b/engine/runtime/include/dream/runtime/host_ext.h
+index 8d6db42..d03c5e1 100644
+--- a/engine/runtime/include/dream/runtime/host_ext.h
++++ b/engine/runtime/include/dream/runtime/host_ext.h
+@@ -108,6 +108,15 @@ struct HostControls {
+     // then calls reload_bindings so the game uses them at once.
+     std::function<std::string()> bindings_path;
+     std::function<void()> reload_bindings;
++    // dreamcomp settings (settings.ini), for the in-game menu: read a key, write one, and ask the
++    // launcher to apply the values that can change without a restart (Core::apply_live). Empty
++    // when there is no settings layer (headless runs).
++    std::function<std::string(const std::string&)> get_setting;
++    std::function<void(const std::string&, const std::string&)> set_setting;
++    std::function<void()> apply_settings;
++    // The in-game menu has no Apply button: a row changed with left/right is already live, so it is
++    // written to the settings file at once rather than waiting for a clean exit.
++    std::function<void()> save_settings;
+ };
+ 
+ inline HostControls& host_controls() {
+diff --git a/engine/runtime/include/dream/runtime/maple/maple.h b/engine/runtime/include/dream/runtime/maple/maple.h
+index ec4ceee..7b793e6 100644
+--- a/engine/runtime/include/dream/runtime/maple/maple.h
++++ b/engine/runtime/include/dream/runtime/maple/maple.h
+@@ -173,6 +173,11 @@ public:
+                  Payload& out) override;
+ 
+     bool formatted() const noexcept;
++    // Fills the 24-byte Get Media Info reply. A card whose system area carries the 0x55 format
++    // marker but whose total_size is not 0xFF (a VMS/VMI-converted image often has a zeroed
++    // geometry) is reported as unformatted with the standard geometry, exactly as Flycast does;
++    // the card's bytes and the file are left untouched.
++    void media_info(std::uint8_t* out) const noexcept;
+     const std::vector<std::uint8_t>& image() const noexcept { return flash_; }
+     std::uint64_t block_reads = 0, block_writes = 0, media_info_reads = 0, screen_writes = 0;
+ 
 diff --git a/engine/runtime/include/dream/runtime/mem/dc_memory.h b/engine/runtime/include/dream/runtime/mem/dc_memory.h
-index 230b379..f6a44e2 100644
+index 230b379..fd64280 100644
 --- a/engine/runtime/include/dream/runtime/mem/dc_memory.h
 +++ b/engine/runtime/include/dream/runtime/mem/dc_memory.h
 @@ -5,6 +5,7 @@
@@ -947,7 +2245,7 @@ index 230b379..f6a44e2 100644
  #include <array>
  #include <cstdint>
  #include <cstdlib>
-@@ -126,6 +127,60 @@ public:
+@@ -126,6 +127,74 @@ public:
          }
          vram_dirty_.fill(0);
      }
@@ -993,22 +2291,36 @@ index 230b379..f6a44e2 100644
 +    // address in the 32-bit view of video memory ("in 32-bit units", Sega's PVR description).
 +    // Each bank's part of the range maps to one contiguous run of the linear view.
 +    bool guest_vram_dirty_view32(std::uint32_t begin, std::uint32_t end) noexcept {
++        bool any = false;
++        take_guest_vram_dirty_view32(begin, end, [&](std::uint32_t, std::uint32_t) { any = true; });
++        return any;
++    }
++    // The same, reporting the 4 KB chunks of the 32-bit view that the guest wrote, as
++    // [chunk_begin, chunk_end) in 32-bit-view bytes. Presentation keeps these per chunk so a
++    // later frame can compose just the guest's pixels over the rendered image instead of
++    // replacing the whole frame. The chunks are cleared by this call.
++    template <typename F>
++    void take_guest_vram_dirty_view32(std::uint32_t begin, std::uint32_t end,
++                                      F&& on_dirty) noexcept {
 +        begin = std::min(begin, kVramSize);
 +        end = std::min(end, kVramSize);
-+        bool any = false;
-+        while (begin < end) {
-+            const std::uint32_t bank_end = (begin & 0x400000u) ? kVramSize : 0x400000u;
-+            const std::uint32_t seg_end = std::min(end, bank_end);
-+            const std::uint32_t lin = vram_map32(begin);
-+            any |= guest_vram_dirty(lin, lin + (seg_end - begin) * 2u);
-+            begin = seg_end;
++        if (begin >= end)
++            return;
++        std::uint32_t chunk = begin & ~0xFFFu;
++        while (chunk < end) {
++            const std::uint32_t chunk_end = chunk + 0x1000u;
++            const std::uint32_t lin = vram_map32(chunk);
++            // A 4 KB 32-bit-view chunk stays in one bank (0x400000 is a multiple of 4 KB) and
++            // maps to two linear pages, one of each interleaved half.
++            if (guest_vram_dirty(lin, lin + (chunk_end - chunk) * 2u))
++                on_dirty(std::max(begin, chunk), std::min(end, chunk_end));
++            chunk = chunk_end;
 +        }
-+        return any;
 +    }
      std::uint8_t* aram() noexcept { return aram_.get(); }
      std::uint8_t* bios() noexcept { return bios_.get(); }
      std::uint8_t* flash() noexcept { return flash_.get(); }
-@@ -259,14 +314,28 @@ private:
+@@ -259,14 +328,28 @@ private:
      static constexpr std::uint32_t kVramPageBits = 12;
      std::array<std::uint64_t, (8u << 20 >> 12) / 64> vram_dirty_{};
      bool vram_any_dirty_ = false;
@@ -1501,7 +2813,7 @@ index 55df238..8f8b058 100644
          c.r[0] = 0;
          return;
 diff --git a/engine/runtime/src/maple/maple.cpp b/engine/runtime/src/maple/maple.cpp
-index c1402c1..36cc6b2 100644
+index c1402c1..95de633 100644
 --- a/engine/runtime/src/maple/maple.cpp
 +++ b/engine/runtime/src/maple/maple.cpp
 @@ -2,6 +2,8 @@
@@ -1513,7 +2825,71 @@ index c1402c1..36cc6b2 100644
  #include <cstring>
  #include <filesystem>
  #include <fstream>
-@@ -191,6 +193,8 @@ Reply MemoryCard::handle(std::uint8_t command, const std::uint32_t* args, std::s
+@@ -124,6 +126,34 @@ bool MemoryCard::formatted() const noexcept {
+     return true;
+ }
+ 
++void MemoryCard::media_info(std::uint8_t* out) const noexcept {
++    const std::uint8_t* root = flash_.data() + 0xFF * kBlockSize;
++    // Flycast treats a card whose total_size is not 0xFF as unformatted and returns the standard
++    // geometry. A VMS/VMI conversion can keep a valid FAT and directory but zero this field, so
++    // doing the same is what lets those saves work without editing the card. A genuinely
++    // formatted card still returns its own system area.
++    if (formatted() && (root[0x40] | (root[0x41] << 8)) == 0x00FF) {
++        std::copy(root + 0x40, root + 0x58, out);
++        return;
++    }
++    auto put16 = [out](unsigned off, std::uint16_t v) {
++        out[off] = static_cast<std::uint8_t>(v & 0xFF);
++        out[off + 1] = static_cast<std::uint8_t>(v >> 8);
++    };
++    put16(0, 0x00FF);  // last block
++    put16(2, 0x0000);  // partition
++    put16(4, 0x00FF);  // system area block
++    put16(6, 0x00FE);  // FAT block
++    put16(8, 0x0001);  // FAT blocks
++    put16(10, 0x00FD); // directory first block
++    put16(12, 0x000D); // directory blocks
++    out[14] = 0;       // volume icon
++    out[15] = 0;
++    put16(16, 0x00C8); // save area first block
++    put16(18, 0x001F); // save blocks
++    out[20] = out[21] = out[22] = out[23] = 0;
++}
++
+ Reply MemoryCard::handle(std::uint8_t command, const std::uint32_t* args, std::size_t nwords,
+                          Payload& out) {
+     switch (command) {
+@@ -161,25 +191,9 @@ Reply MemoryCard::handle(std::uint8_t command, const std::uint32_t* args, std::s
+                 return kUnknownFunction;
+             ++media_info_reads;
+             out.u32(kStorage);
+-            if (formatted()) {
+-                // The card's own system area describes its geometry.
+-                const std::uint8_t* info = flash_.data() + 0xFF * kBlockSize + 0x40;
+-                for (unsigned i = 0; i < 24; ++i) out.u8(info[i]);
+-            } else {
+-                // A blank card reports the standard geometry so the game can format it.
+-                out.u16(0x00FF);  // last block
+-                out.u16(0x0000);  // partition
+-                out.u16(0x00FF);  // system area block
+-                out.u16(0x00FE);  // file allocation table block
+-                out.u16(0x0001);  // allocation table blocks
+-                out.u16(0x00FD);  // directory block
+-                out.u16(0x000D);  // directory blocks
+-                out.u8(0);        // volume icon
+-                out.u8(0);
+-                out.u16(0x00C8);  // first save block
+-                out.u16(0x001F);  // save blocks
+-                out.u32(0);
+-            }
++            std::uint8_t info[24];
++            media_info(info);
++            for (unsigned i = 0; i < 24; ++i) out.u8(info[i]);
+             return kDataTransfer;
+         }
+         case kBlockRead: {
+@@ -191,6 +205,8 @@ Reply MemoryCard::handle(std::uint8_t command, const std::uint32_t* args, std::s
              if (block >= kBlocks)
                  return kFileError;
              ++block_reads;
@@ -1522,7 +2898,7 @@ index c1402c1..36cc6b2 100644
              out.u32(kStorage);
              out.u32(args[1]);  // the request word is echoed back unchanged
              const std::uint8_t* p = flash_.data() + block * kBlockSize;
-@@ -219,6 +223,9 @@ Reply MemoryCard::handle(std::uint8_t command, const std::uint32_t* args, std::s
+@@ -219,6 +235,9 @@ Reply MemoryCard::handle(std::uint8_t command, const std::uint32_t* args, std::s
                  return kFileError;
              std::memcpy(flash_.data() + offset, args + 2, length);
              ++block_writes;
@@ -1532,8 +2908,88 @@ index c1402c1..36cc6b2 100644
              if (!save())
                  return kFileError;
              return kDeviceReply;
+diff --git a/engine/runtime/tests/test_memcard.cpp b/engine/runtime/tests/test_memcard.cpp
+index f5e3923..c385221 100644
+--- a/engine/runtime/tests/test_memcard.cpp
++++ b/engine/runtime/tests/test_memcard.cpp
+@@ -63,6 +63,41 @@ TEST_CASE("a formatted blank card has the geometry the console expects") {
+     CHECK(le16(v, kRoot + 0x52) == 31);
+ }
+ 
++TEST_CASE("a VMS-converted card with a zeroed root geometry reports standard media info") {
++    // A .VMS/.VMI conversion can leave the root's total_size, system area and save block count at
++    // zero while the FAT and directory are valid. Flycast reports such a card as unformatted;
++    // returning the zeroed system area made Rayman 2 say the VMU has no free blocks.
++    MemoryCard source;
++    source.format();
++    const std::vector<std::uint8_t> valid = source.image();
++    const auto p = temp_dir() / "converted.bin";
++    std::vector<std::uint8_t> converted = valid;
++    converted[kRoot + 0x40] = converted[kRoot + 0x41] = 0;
++    converted[kRoot + 0x44] = converted[kRoot + 0x45] = 0;
++    converted[kRoot + 0x52] = converted[kRoot + 0x53] = 0;
++    {
++        std::ofstream out(p, std::ios::binary);
++        out.write(reinterpret_cast<const char*>(converted.data()),
++                  static_cast<std::streamsize>(converted.size()));
++    }
++    MemoryCard c;
++    REQUIRE(c.load(p.string()) == CardStatus::Ok);
++    std::uint8_t info[24];
++    c.media_info(info);
++    CHECK((info[0] | (info[1] << 8)) == 0x00FF);   // last block
++    CHECK((info[4] | (info[5] << 8)) == 0x00FF);   // system area
++    CHECK((info[18] | (info[19] << 8)) == 0x001F); // save blocks
++    // The reply is normalised; the card image itself is untouched.
++    CHECK(c.image() == converted);
++
++    // A genuinely formatted card still reports its own system area.
++    MemoryCard normal;
++    normal.format();
++    normal.media_info(info);
++    CHECK((info[0] | (info[1] << 8)) == 0x00FF);
++    CHECK((info[16] | (info[17] << 8)) == 200);
++}
++
+ TEST_CASE("the FAT marks the user area free and the system blocks taken") {
+     MemoryCard c;
+     c.format();
+diff --git a/engine/third_party/unifont/README.md b/engine/third_party/unifont/README.md
+new file mode 100644
+index 0000000..3beef4c
+--- /dev/null
++++ b/engine/third_party/unifont/README.md
+@@ -0,0 +1,28 @@
++# GNU Unifont (bitmap glyphs for the engine UI)
++
++`engine/render/src/cjk_font.cpp` is generated from **GNU Unifont 16.0.04**, the 16x16 bitmap
++distribution, by `engine/render/tools/gen_cjk_font.py`. Only the glyphs used by
++`engine/render/src/ui_text_strings.inc` are kept; the font file itself is not part of the tree.
++
++- Source: <https://unifoundry.com/unifont/>
++- Version: 16.0.04 (`unifont-16.0.04.hex`, not checked in)
++- License: GNU General Public License, version 2 or later, **with the font embedding exception**.
++  The engine as a whole is GPL-2.0; see the repository's `LICENSE`.
++
++The exception (from the Unifont distribution):
++
++> As a special exception, if you create a document which uses this font, and embed this font or
++> unaltered portions of this font into the document, this font does not by itself cause the
++> resulting document to be covered by the GNU General Public License. This exception does not
++> however invalidate any other reasons why the document might be covered by the GNU General Public
++> License. If you modify this font, you may extend this exception to your version of the font, but
++> you are not obligated to do so. If you do not wish to do so, delete this exception statement from
++> your version.
++
++To regenerate after changing `ui_text_strings.inc`:
++
++```
++curl -LO https://unifoundry.com/pub/unifont/unifont-16.0.04/font-builds/unifont-16.0.04.hex.gz
++gunzip unifont-16.0.04.hex.gz
++python engine/render/tools/gen_cjk_font.py --hex unifont-16.0.04.hex
++```
 diff --git a/src/core.cpp b/src/core.cpp
-index d827b60..f2011d1 100644
+index d827b60..2c64c2f 100644
 --- a/src/core.cpp
 +++ b/src/core.cpp
 @@ -15,6 +15,7 @@
@@ -1642,3 +3098,19 @@ index d827b60..f2011d1 100644
                  const std::string vmu = g_settings.get(
                      "vmu", (default_config_dir(id) / "vmu_a1.bin").string());
                  // The engine creates a missing card, but not the folder it lives in, which on a
+@@ -490,6 +573,15 @@ public:
+         sharp_2d_ = g_settings.get_bool("sharp_2d", true) &&
+                     std::getenv("DREAMCOMP_NO_SHARP_2D") == nullptr;
+         apply_presentation();
++        // The in-game settings page reads and writes these. apply_live() is the same path Apply
++        // uses in the RmlUi panel, so a change made in either front end behaves the same.
++        auto& hc = dream::host::host_controls();
++        hc.get_setting = [](const std::string& key) { return g_settings.get(key); };
++        hc.set_setting = [](const std::string& key, const std::string& value) {
++            g_settings.set(key, value);
++        };
++        hc.apply_settings = [this] { apply_live(); };
++        hc.save_settings = [] { g_settings.save(); };
+         if (g_port && g_port->on_start)
+             g_port->on_start(sys, g_settings);
+         std::printf("dreamcomp: %s, settings %s%s\n", g_port && g_port->title ? g_port->title : "?",

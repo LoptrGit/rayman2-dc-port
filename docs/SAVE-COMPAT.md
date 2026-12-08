@@ -154,3 +154,22 @@ S2/S3 是**必过项**；S4/S5 依赖硬件，列为"尽力验证"并记录结�
 | 工具 | `work/vmu_tool.py`：`list` / `format` / `repair`（修复 FAT 链） |
 | **读档确认** | ✅ 2026-12-06：截图 `work/evidence/load_menu.png` 显示 **MAR 99.9% 28/12 10:26**；载入后提示 "THE GAME HAS BEEN LOADED SUCCESSFULLY"；进入 Hall of Doors（99.9% 进度） |
 | 待办 | `.VMS`/`.VMI` 导入导出、S1–S10 全套、实机卡互写 |
+
+### 2026-12-08：时区修复与逐字节对照
+
+| 项 | 结果 |
+|---|---|
+| RTC 时区 | 之前 AICA RTC 用 `std::time(nullptr)`（UTC），VMU 时间戳比本地早 8 小时（移植版卡创建于本地 00:02，时间戳 16:01）。已改为 Flycast `GetRTC_now` 的本地时区/DST 偏移公式；新存档在 03:26 写入 `03:26:28`，Flycast 卡 `01:05:43` 创建、时间戳 `01:05:22`，行为一致。 |
+| 逐字节对照 | 移植版在空白卡新建 `RAYMAN_2.AAA`，与 Flycast 新建的同名存档用 `tools/vmu_diff.py` 比较：FAT 完全一致；系统块除卡格式时间戳外一致；**存档载荷 1024 字节完全一致**；目录项除时间戳外一致；仅 20 字节差异在 FAT 空闲块 0/11（未分配残留）。 |
+| S3（Flycast → PC） | ✅ 移植版加载 Flycast 卡：LOAD MENU 显示 `AAA 00.0% 08/12 01:05`，提示 `THE GAME HAS BEEN LOADED SUCCESSFULLY`；22 次块读、0 次块写，卡文件哈希不变。 |
+| S2（PC → Flycast） | 部分：Flycast 识别移植版的卡，VMU 选择界面显示 A1 存档并进入 MAIN MENU；完整读档未自动化（该 Flycast 安装的键盘映射只有 Start/Enter 生效，D-pad/A/B 未绑定），需手动确认。字节级载荷一致、卡结构一致。 |
+| 工具 | `tools/vmu_diff.py`：按 FAT/目录/载荷逐块比较，只把时间戳与未分配块差异单列；载荷不一致时退出码 1。 |
+| 设置分离 | `ui_language`、视频/音频等移植设置只写 `settings.ini`；VMU 中仍只有原版游戏写入的数据。 |
+
+### 2026-12-08：VMS/VMI 转换卡的根区几何（下载的 MAR 卡）
+
+- 现象：下载的 `vmu_save_A1.bin` 里 `RAYMAN_2.MAR` 目录/FAT 都正常，239 个空闲块，但游戏提示“没有足够的空闲块（至少需要 4 块）”。
+- 原因：这张卡的根区几何被转换工具清零了：`total_size=0`、`system_area=0`、`number_of_save_blocks=0`（`0x40/0x44/0x52`）。Flycast 的 VMU `GetMediaInfo` 在 `total_size != 0xFF` 时按“未格式化”返回标准几何（`total=0xFF`、`save_blocks=0x1F`），所以 Flycast 能用；移植版只看 `0x55` 格式标记，直接把根区的 0 返回给游戏，游戏就认为没有空间。
+- 修复：`MemoryCard::media_info()` 与 Flycast 一致——有格式标记但 `total_size != 0xFF` 的卡按未格式化返回标准 24 字节几何；**只影响 Get Media Info 的回复，不改卡文件、不写回存档**。真正的格式化卡仍返回自己的系统区。
+- 验证：`dream_runtime_tests` 76/76（新增“零根区卡返回标准 media info 且镜像不变”测试）；用**未修改卡的副本**在游戏里跑：VMU 选择界面不再提示空闲块不足，按 A 后显示 `THE GAME HAS BEEN LOADED SUCCESSFULLY`，MAR 存档正常载入。原卡 `vmu_save_A1.bin` 哈希 `932D3D4B...` 保持不变；副本上 10 字节变化是游戏读档时自己更新的时间戳/目录项，不是模拟器改卡。
+- 结论：这不是 MAR 存档数据不通用，而是 VMS/VMI 转换卡的根区元数据不规范；不要手工改卡，模拟器应像 Flycast 一样容错。

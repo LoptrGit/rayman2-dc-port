@@ -24,6 +24,14 @@ def main(path):
     root = img[ROOT * BLOCK:(ROOT + 1) * BLOCK]
     if root[:16] != b"\x55" * 16:
         problems.append("root block 255 has no 0x55 marker")
+    total = struct.unpack_from("<H", root, 0x40)[0]
+    save_blocks = struct.unpack_from("<H", root, 0x52)[0]
+    print("root geometry: total=0x%04X save_blocks=%d" % (total, save_blocks))
+    if total != 0xFF:
+        # A VMS/VMI conversion can leave the geometry zeroed while the FAT/directory are valid.
+        # Flycast (and this port) report the standard geometry instead, without touching the card.
+        print("note: zeroed root geometry; Flycast and the port report standard media info "
+              "without changing the card")
     # directory chain
     chain, n = [], DIR_FIRST
     seen = set()

@@ -29,9 +29,15 @@ git -C port/dreamcomp submodule update --init --recursive
 | `src/core.cpp`（dreamcomp 层） | 无参数双击 exe 时自动补 `--window` 和 `--data` / `--disc` / `--vmu`（用 exe 旁的 `data/`、`disc/`、`saves/`），不再依赖 `.cmd` 包装；窗口模式在给了 `--vmu-dir` 时不再自动补默认卡 |
 | `cmake/DreamcompPort.cmake` | 仅在目标存在时拷贝 DLL，避免 MinGW 无渲染器构建失败 |
 | `engine/render/src/framebuffer.cpp`、`engine/render/include/dream/render/framebuffer.h`、`engine/render/tests/test_framebuffer.cpp`、`engine/runtime/include/dream/runtime/mem/dc_memory.h`、`engine/runtime/boot/boot_main.cpp` | 帧缓冲按 32 位 VRAM 视图解码/写回；客人写过的显示缓冲保持为呈现源，直到渲染器再次画进同一缓冲。修复开机 Ubisoft logo、标题图、LOADING 条与螺旋过渡全黑 |
+| `engine/render/include/.../input_menu.h`、`engine/render/src/input_menu.cpp`、`engine/runtime/include/.../host_ext.h`、`engine/runtime/boot/boot_main.cpp`、`src/core.cpp` | 设置页 + 控制器页：语言/过场黑边/分辨率/画面比例/HUD 布局/全屏/震动/音量/音频限幅/控制器；滚动、固定页脚、按行数/语言自适应字号；`HostControls` 增加读取、写入、应用、保存设置；设置改动即时写入 `settings.ini` |
+| `engine/render/include/.../ui_text.h`、`engine/render/src/ui_text.cpp`、`ui_text_strings.inc`、`cjk_font.h/.cpp`、`overlay.cpp`、`overlay.h`、`tools/gen_cjk_font.py`、`third_party/unifont/README.md` | UTF-8 文本 + 16×16 CJK 字库（GNU Unifont 16.0.04，GPLv2+ 字体嵌入例外）；`tr()` 中英表；中文 Windows 默认中文，语言行/`ui_language` 可切换；中英文行高与宽度自适应 |
+| `engine/runtime/src/maple/maple.cpp`、`engine/runtime/include/.../maple.h`、`engine/runtime/tests/test_memcard.cpp` | VMU `Get Media Info`：有 `0x55` 格式标记但 `total_size != 0xFF` 的卡按未格式化返回标准几何（与 Flycast 一致），不写卡；修复 VMS/VMI 转换卡“空闲块不足”而无法读档 |
+| `engine/runtime/boot/boot_main.cpp` | RTC 默认加本地时区/DST 偏移（Flycast `GetRTC_now` 公式），VMU 时间戳与本地/Flycast 一致；`--rtc-seed` 保持原始值 |
+| `engine/runtime/include/.../dc_memory.h`、`engine/runtime/boot/boot_main.cpp` | 客人写显示缓冲按 4KB 视图块记录；present 把客人块合成到最近渲染帧上，TA + CPU 混合帧不再整帧替换/丢层 |
 
 ## 验证记录
 
+- 0.23（2026-12-08）：设置菜单中英文截图；`dream_render_tests` 97/97、`dream_runtime_tests` 76/76；原始 MAR 卡（根区几何为 0）在 VMU 选择不再报空闲块不足并成功载入；补丁在 af722fb 工作树 `git apply --check` 通过。
 - 启动与过渡（0.22，2026-12-08）：默认窗口运行；第 48–246 帧显示 Ubi Soft logo 与标题图，第 1360 帧螺旋 + LOADING，1420 帧后加载画面。引擎单元测试 dream_render_tests 96/96、dream_runtime_tests 75/75。
 - 无盘运行：安装 USA 光盘（932 个文件 / 966 MB / 元数据 940 KB / 音轨 1.17 MB），
   把光盘目录改名后仍能启动并跑 60 秒，与有盘运行同为 3596 帧、0 未翻译 / 0 未映射

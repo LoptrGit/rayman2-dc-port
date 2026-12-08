@@ -243,6 +243,36 @@ rest is the game's own decoding/copying (`fn_0c0679f4` alone is 27 % of the samp
 boot is asset-load bound and the drive model is not the bottleneck; the "one sector per frame"
 reading came from the command rewrites, not from actual reads.
 
+## In-game settings and the UI language (2026-12-08)
+
+F1 or a pad's Select/Back opens the engine's settings card over the paused game. It has a
+**SETTINGS** page and a **CONTROLLER** page (bindings). The settings rows are supplied by
+`boot_main` and read/write `settings.ini` through `HostControls`:
+
+| Row | Key | Applied |
+|---|---|---|
+| LANGUAGE | `ui_language` (`zh` / `en`) | immediately; default is the Windows UI language |
+| CUTSCENE BARS | `cinema_bars` | immediately (the port's `on_frame` reads it) |
+| RESOLUTION | `scale` (1-8) | at the next vblank (`set_render_scale`) |
+| ASPECT | `aspect` (`original` / `expanded`) | immediately (`apply_live`) |
+| HUD LAYOUT | `hud_layout` (`edges` / `center`) | immediately |
+| FULLSCREEN | `fullscreen` | immediately |
+| RUMBLE | `rumble` (0-100) | immediately |
+| VOLUME | `volume` (0-100) | immediately |
+| SOUND CLIP | `clip` (`hard` / `soft`) | immediately |
+
+There is no Apply button: left/right on a row changes it and writes the file at once. The
+CONTROLLER row opens the existing binding screen (device, dead zone, trigger ramp, one row per
+Dreamcast input, reset); the device list is the window's keyboard and pads.
+
+**Chinese UI.** The engine's bitmap text was ASCII-only, so the card uses GNU Unifont 16.0.04
+(GPLv2+ with the font embedding exception) for a 16x16 CJK atlas. The atlas is generated from
+`engine/render/src/ui_text_strings.inc`, the same table `tr()` uses, by
+`engine/render/tools/gen_cjk_font.py`; `overlay.cpp` parses UTF-8 and draws ASCII on the 6x8 font
+and CJK from the atlas. A Chinese Windows starts in Chinese; `ui_language` and the LANGUAGE row
+override it, and the choice survives a restart. The card scrolls with a fixed footer when the
+rows do not fit, and the line height is 16 px for Chinese and 8 px for English.
+
 ## Recompiler trap found here
 
 A `jsr @rn` whose delay slot is also a function entry (0x8C0D4762 -> slot 0x8C0D4764) was
