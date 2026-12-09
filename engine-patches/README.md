@@ -43,3 +43,18 @@ git -C port/dreamcomp submodule update --init --recursive
   把光盘目录改名后仍能启动并跑 60 秒，与有盘运行同为 3596 帧、0 未翻译 / 0 未映射
 - 多卡：两张卡同时挂载，游戏对两张都发起块读取，并在第二张上执行了跳跳包配置
 - bump：同一捕获帧对比，跳过 bump 与开启光照有 458,816 个像素差异，跳过版本恢复地形纹理
+- 0.24（2026-12-09）：`dream_render_tests` 97/97、`dream_runtime_tests` 76/76；300 帧运行 0 未翻译 / 0 未映射；
+  同一抓帧 bump 开/关 734 vs 722 个多边形、14.2% 像素有差异（开启后更暗更平）；
+  补丁在 af722fb 工作树 `git apply --check` 通过，应用后 39 个文件与 f7a93ae 逐字节一致
+  （不含补丁有意排除的 `libchdr` 子模块指针）
+
+## 0.24 的追加改动（2026-12-09）
+
+同一次补丁里只多下面这一项，其余与 0.23 相同：
+
+| 文件 | 作用 |
+|---|---|
+| `engine/render/src/vk/renderer.cpp`、`engine/render/include/.../vk/renderer.h`、`engine/render/shaders/geometry.frag` | 平面着色：PCW bit 1 清空的多边形（地形 bump 通道）取三角形最后一个顶点的颜色与 offset 颜色，用 `TRIANGLE_LIST` 展开；bump 通道默认开启（`DREAM_NO_BUMP=1` 回退），bump 多边形跳过逐顶点雾 |
+| `engine/render/src/view_main.cpp` | `dream_render_view` 从抓帧的 `.regs` 补 `shadow_scale` / fog / autosort，并打印要绘制的帧区域 |
+
+`v0.24` 的发布包就是用本补丁 + `port/` 构建的（exe 内嵌版本 0.24.0）。

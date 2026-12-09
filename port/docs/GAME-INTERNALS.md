@@ -273,6 +273,29 @@ and CJK from the atlas. A Chinese Windows starts in Chinese; `ui_language` and t
 override it, and the choice survives a restart. The card scrolls with a fixed footer when the
 rows do not fit, and the line height is 16 px for Chinese and 8 px for English.
 
+## Terrain bump pass and flat shading (2026-12-09)
+
+The ground is drawn twice every frame: the 565 texture in the opaque list, then the same
+triangles again in the translucent list with a 64x64 bump map (TCW pixel format 4) and
+`src = SRC_ALPHA`, `dst = ONE_MINUS_SRC_ALPHA`. Those bump polygons are **flat shaded** (PCW bit
+1 clear), and each triangle carries its light only on the last vertex: base colour black, light
+direction in the offset colour. What the hardware blends is therefore `dst * (1 - lit)`, a
+darkening of up to roughly 30 %, and that is the grain the Dreamcast shows on the grass.
+Interpolating those colours as Gouraud, which the engine did before, made the base colour
+non-black and painted a smooth bright gradient over the ground -- the smooth, lighter grass the
+user compared against Flycast. The pass is on by default in the engine; `DREAM_NO_BUMP=1` draws
+the same frame without it for an A/B.
+
+Verified at the spot the user compared: mean luma 31.37 against Flycast's 31.04 and 3x3
+high-frequency energy 0.602 against 0.549 (before the fix: 36.45 and 0.435), and the user
+confirmed the picture in game.
+
+Two capture notes for this spot. F11 writes the presented picture and the latest display list,
+and the `.txt` says how far apart they are (`guest frame 9596, presented frame 9579`), so the
+`.ppm` cannot be used to check a replay of the `.ta`. And the port renders at an internal
+resolution (`display: 1536x960` there), so `dream_render_view` needs `--width`/`--height` with
+that size or it draws a zoomed crop.
+
 ## Recompiler trap found here
 
 A `jsr @rn` whose delay slot is also a function entry (0x8C0D4762 -> slot 0x8C0D4764) was

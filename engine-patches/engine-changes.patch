@@ -14,10 +14,10 @@ index f61252c..fe83fc2 100644
        COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_RUNTIME_DLLS:${id}_boot>
                $<TARGET_FILE_DIR:${id}_boot>
 diff --git a/docs/engine-changes.md b/docs/engine-changes.md
-index c3a7035..5035a31 100644
+index c3a7035..fd9c116 100644
 --- a/docs/engine-changes.md
 +++ b/docs/engine-changes.md
-@@ -97,6 +97,28 @@ then re-check every row below (a row whose change upstream absorbed is moved to
+@@ -97,6 +97,33 @@ then re-check every row below (a row whose change upstream absorbed is moved to
  | 2026-11-09 | `engine/render/src/interpolate.cpp` | Within a group of identical strips, `match_frames` assigns the nearest pairs first (sorted candidates; groups above 65536 candidate pairs keep the per-strip nearest pick) | Rayman 2 name entry: a letter turned into a third "A" took the next A's partner, which took the last one's, so the A's jumped (seen by the user). Scripted reproduction did not change the letter; confirmed gone by the user | not offered yet |
  | 2026-11-09 | `engine/runtime/boot/boot_main.cpp`, `engine/runtime/include/dream/runtime/hle/flash.h`, `engine/runtime/src/hle/flash.cpp` | `--language NAME` (english default, french, german, spanish, italian, japanese; `language_from_name`) sets the synthesised flash's language instead of hard-coded English; a loaded `--flash` keeps its own | Multi-language discs (Rayman 2 USA: En/Fr/De/Es/It) follow the console language; dreamcomp's `language` setting passes it. Checked: Rayman 2 menus in German with `--set language=german` | not offered yet |
  
@@ -42,6 +42,11 @@ index c3a7035..5035a31 100644
 +| 2026-12-08 | `engine/render/include/dream/render/ui_text.h`, `engine/render/src/ui_text.cpp`, `engine/render/src/ui_text_strings.inc`, `engine/render/src/cjk_font.h`, `engine/render/src/cjk_font.cpp`, `engine/render/tools/gen_cjk_font.py`, `engine/render/src/overlay.cpp`, `engine/render/include/dream/render/overlay.h`, `engine/render/tests/test_overlay.cpp`, `engine/third_party/unifont/README.md` | UTF-8 text with a 16x16 CJK bitmap atlas generated from GNU Unifont 16.0.04 (GPLv2+ font embedding exception), an English/Chinese `tr()` table, and a line height that fits CJK; Chinese Windows starts in Chinese, the LANGUAGE row and `ui_language` in settings.ini override it | The engine UI was ASCII-only, so the new settings screen would have been English on a Chinese host. The atlas is generated from the same `ui_text_strings.inc` the code uses, so a character cannot be missing from the font; `text_width("设置")` and the 97 render tests pass | not offered yet |
 +
 +| 2026-12-08 | `engine/runtime/src/maple/maple.cpp`, `engine/runtime/include/dream/runtime/maple/maple.h`, `engine/runtime/tests/test_memcard.cpp` | `MemoryCard::media_info` returns the standard 24-byte geometry when a card has the 0x55 format marker but `total_size != 0xFF`, instead of copying the (possibly zeroed) system area; Get Media Info uses it. The reply is normalized only; the flash image and file are not written | A downloaded VMS/VMI-converted `MAR` card has a valid FAT and directory and 239 free blocks, but a root geometry of `total_size=0/system=0/save_blocks=0`. Flycast treats `total_size != 0xFF` as unformatted and returns standard geometry, so the save works there; the port returned the zeros, and Rayman 2 said the VMU had no free blocks. Verified: 76/76 runtime tests, plus the unmodified card copied to a test path loads with the game's `THE GAME HAS BEEN LOADED SUCCESSFULLY` (the game updates its own timestamp on the copy; the original file is unchanged) | not offered yet |
++
++| 2026-12-09 | `engine/render/src/vk/renderer.cpp`, `engine/render/include/dream/render/vk/renderer.h` | Flat shading (PCW bit 1 clear): a flat polygon's triangles are written out as three-vertex lists carrying the last vertex's colour and offset colour on all three, drawn with a `TRIANGLE_LIST` pipeline variant (new `flat_list` key bit). Every polygon used to be Gouraud-interpolated whatever the word said | Rayman 2's terrain bump pass is flat shaded, and its strips put the light only on the last vertex of each triangle (black base colour, light in the offset colour, nothing on the first two). Interpolated as Gouraud, that spread the light across each triangle, so the bump pass added a bright smooth gradient instead of the multiplicative dark grain Flycast draws - the "smooth, too bright" grass the user compared against Flycast. Verified: in all five F11 captures every flat polygon is a bump polygon (capture-004: 64 of 64), so nothing else changes; that frame's mean luma drops 80.2 -> 70.6 and its 3x3 high-frequency energy rises 1.246 -> 1.982 | not offered yet |
++| 2026-12-09 | `engine/render/src/vk/renderer.cpp`, `engine/render/shaders/geometry.frag` | The bump pass runs by default (`DREAM_NO_BUMP` is now the A/B switch; the opt-in `DREAM_BUMP` is gone) and per-vertex fog is skipped for bump polygons, as Flycast's `pp_Offset==1 && pp_BumpMap==0` branch does | With flat shading in place the pass is the hardware's blend, dst * (1 - lit) with the lit amount capped at 30 % by the captured light colours, not the bright overlay that made the 2026-12-06 build turn dark levels into flat wedges (that build was smooth-shaded, so the base colour was never black). Verified on five F11 captures: frames with bump geometry change only on the terrain (46 % of pixels in capture-004, luma 80.1 -> 70.6, high-frequency energy +72 %), a frame without bump polygons is byte-identical either way, and the in-game dark scene captured at frame 1700 is byte-identical on/off; `dream_render_tests` 97/97, `dream_runtime_tests` 76/76 | not offered yet |
++
++| 2026-12-09 | `engine/render/src/view_main.cpp` | `dream_render_view` fills the rest of `FrameGeometry` from the capture's `.regs` the way the game fills it (`shadow_scale` from FPU_SHAD_SCALE, `describe_fog`, `autosort` from `0x07C`/ISP_FEED_CFG) and prints the frame region it is about to draw | The game sets these from the same registers and the tool left them at their defaults, so a replay of a shadowed or foggy scene was drawn with the wrong shadow strength: the user's grass capture has FPU_SHAD_SCALE 0x19B (0.605 against the 0.5 default), 0.02 % of pixels moving by at most 4 levels. The printout exists because a capture rendered at the default 640x480 region is a zoomed crop of a frame the port draws at its own internal resolution (that capture's `.txt` says `display: 1536x960`) | not offered yet |
 +
  ## Upstreamed
  
@@ -212,6 +217,24 @@ index 0000000..73f837f
 +const char* ui_language_setting(UiLanguage language) noexcept;  // "en" / "zh"
 +
 +}  // namespace dream::render
+diff --git a/engine/render/include/dream/render/vk/renderer.h b/engine/render/include/dream/render/vk/renderer.h
+index c24af28..eef21d5 100644
+--- a/engine/render/include/dream/render/vk/renderer.h
++++ b/engine/render/include/dream/render/vk/renderer.h
+@@ -91,10 +91,11 @@ private:
+         std::uint32_t dst_blend : 3;  // TSP DstInstr
+         std::uint32_t blend : 1;      // blending on at all (the translucent list)
+         std::uint32_t shadow : 1;     // PCW Shadow: modifier volumes darken it (opaque lists)
+-        std::uint32_t padding : 18;
++        std::uint32_t flat_list : 1;  // flat-shaded triangle, written as a three-vertex list
++        std::uint32_t padding : 17;
+         std::uint32_t bits() const noexcept {
+             return depth_mode | (depth_write << 3) | (cull_mode << 4) | (src_blend << 6) |
+-                   (dst_blend << 9) | (blend << 12) | (shadow << 13);
++                   (dst_blend << 9) | (blend << 12) | (shadow << 13) | (flat_list << 14);
+         }
+         bool operator==(const PipelineKey& o) const noexcept { return bits() == o.bits(); }
+     };
 diff --git a/engine/render/include/dream/render/vk/texture_cache.h b/engine/render/include/dream/render/vk/texture_cache.h
 index 202f82e..3c2c05e 100644
 --- a/engine/render/include/dream/render/vk/texture_cache.h
@@ -227,7 +250,7 @@ index 202f82e..3c2c05e 100644
      // Per hardware key: what the key needs to know before the texture is decoded (dreamcomp).
      struct Meta {
 diff --git a/engine/render/shaders/geometry.frag b/engine/render/shaders/geometry.frag
-index 6437bc0..26f8d53 100644
+index 6437bc0..9e977c2 100644
 --- a/engine/render/shaders/geometry.frag
 +++ b/engine/render/shaders/geometry.frag
 @@ -55,6 +55,17 @@ void main() {
@@ -248,7 +271,7 @@ index 6437bc0..26f8d53 100644
          const int shading = push.mode & 3;
          if (shading == 0) {  // decal
              colour = vec4(texel.rgb, texel.a);
-@@ -66,7 +77,7 @@ void main() {
+@@ -66,13 +77,15 @@ void main() {
              colour = vec4(texel.rgb * base.rgb, texel.a * base.a);
          }
      }
@@ -257,6 +280,15 @@ index 6437bc0..26f8d53 100644
          colour.rgb += offset_colour.rgb;
  
      // Fog after the colour is complete (Flycast shaders.cpp, after colorClamp).
+     if (fog == 0)
+         colour.rgb = mix(colour.rgb, push.fog_ram.rgb, clamp(v_fog, 0.0, 1.0));
+-    else if (fog == 1 && (push.mode & 16) != 0)
++    else if (fog == 1 && (push.mode & 16) != 0 && (push.mode & 1024) == 0)
++        // Per-vertex fog is skipped for bump maps (Flycast: pp_BumpMap == 0 in that branch):
++        // there the offset colour is the light, not an interpolation factor.
+         colour.rgb = mix(colour.rgb, push.fog_vert.rgb, clamp(offset_colour.a, 0.0, 1.0));
+ 
+     // Punch-through polygons are opaque geometry with holes in it: the hardware keeps or discards
 diff --git a/engine/render/src/cjk_font.cpp b/engine/render/src/cjk_font.cpp
 new file mode 100644
 index 0000000..75c6aeb
@@ -1170,24 +1202,143 @@ index 0000000..1403f02
 +TR("CHINESE", "中文")
 +TR("NEXT START", "下次启动")
 +TR("NOT APPLIED", "未应用")
+diff --git a/engine/render/src/view_main.cpp b/engine/render/src/view_main.cpp
+index 25912c8..e946d26 100644
+--- a/engine/render/src/view_main.cpp
++++ b/engine/render/src/view_main.cpp
+@@ -50,6 +50,12 @@ int main(int argc, char** argv) {
+         std::fprintf(stderr, "usage: dream_render_view FILE.bin [--width N] [--height N]\n");
+         return 2;
+     }
++    // The game may render at an internal resolution of its own (widescreen, --scale), which is
++    // what the capture's coordinates are in: it is the "display:" line of the capture's .txt.
++    // The default 640x480 would show a zoomed crop of such a frame.
++    std::printf("frame region: %.0fx%.0f at (%.0f,%.0f); pass --width/--height with the capture's display size\n",
++                (double)geometry.width, (double)geometry.height, (double)geometry.left,
++                (double)geometry.top);
+ 
+     std::ifstream in(path, std::ios::binary);
+     if (!in) {
+@@ -124,6 +130,15 @@ int main(int argc, char** argv) {
+             palette_ram = pvr_regs.data() + 0x1000 / 4;
+             // PT_ALPHA_REF at +0x11C: the punch-through threshold the guest chose.
+             geometry.alpha_ref = static_cast<float>(pvr_regs[0x11C / 4] & 0xFFu) / 255.0f;
++            // The rest of the render state the frame was made with, filled the way the game fills
++            // it from the same registers (boot_main): the shadow scale, the fog table and whether
++            // the hardware sorts the translucent list. Without these an offline replay of a foggy
++            // or shadowed scene comes out darker or brighter than the game's own frame, which is
++            // exactly the sort of difference this tool exists to judge.
++            geometry.shadow_scale = static_cast<float>(pvr_regs[0x074 / 4] & 0xFFu) / 256.0f;
++            dream::render::describe_fog(pvr_regs.data(), geometry.fog);
++            geometry.autosort = (pvr_regs[0x07C / 4] & (1u << 21)) != 0 ||
++                                (pvr_regs[0x098 / 4] & 1u) == 0;
+         }
+         renderer.set_memory(vram.data(), vram.size(), palette_ram, palette_format);
+         if (!pvr_regs.empty() && dream::render::add_background(decoder.frame(), pvr_regs.data(),
 diff --git a/engine/render/src/vk/renderer.cpp b/engine/render/src/vk/renderer.cpp
-index 4c03034..0f798fe 100644
+index 4c03034..1b5228c 100644
 --- a/engine/render/src/vk/renderer.cpp
 +++ b/engine/render/src/vk/renderer.cpp
-@@ -513,6 +513,12 @@ void Renderer::draw(VkCommandBuffer cmd, const Frame& frame, const FrameGeometry
+@@ -119,6 +119,11 @@ constexpr std::uint32_t pcw_texture(std::uint32_t p) {
+ constexpr std::uint32_t pcw_offset(std::uint32_t p) {
+     return (p >> 2) & 1u;
+ }
++// Clear means flat shading: a triangle takes both colours from its last vertex (Flycast's
++// pp_Gouraud == 0, where INTERPOLATION is flat and the perspective divide is skipped).
++constexpr std::uint32_t pcw_gouraud(std::uint32_t p) {
++    return (p >> 1) & 1u;
++}
+ constexpr std::uint32_t pcw_shadow(std::uint32_t p) {
+     return (p >> 7) & 1u;
+ }
+@@ -255,7 +260,8 @@ VkPipeline Renderer::pipeline_for(const PipelineKey& key) {
+ 
+     VkPipelineInputAssemblyStateCreateInfo ia{};
+     ia.sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO;
+-    ia.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP;
++    ia.topology = key.flat_list ? VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST
++                                : VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP;
+ 
+     VkPipelineViewportStateCreateInfo vp{};
+     vp.sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO;
+@@ -397,7 +403,20 @@ void Renderer::draw(VkCommandBuffer cmd, const Frame& frame, const FrameGeometry
+             if (f == 0 || f == 3)
+                 table_fog = true;
+         }
+-    staging_.resize(frame.vertices.size() * kFloatsPerVertex);
++    // Flat shading (PCW bit 1 clear) colours a whole triangle from its last vertex, colours and
++    // offset colour both. Neighbouring triangles of a strip share vertices, so one vertex cannot
++    // carry three different flat colours: each flat triangle is written out separately as a
++    // three-vertex list instead, every vertex carrying the last one's colours. This is what makes
++    // the terrain's bump pass come out as Flycast's: there the strip's last vertex is black with a
++    // light in its offset colour, so the bump lit amount blends the ground towards black (grain)
++    // instead of adding a smoothed light colour over it.
++    std::size_t flat_vertices = 0;
++    for (const auto& list : frame.lists)
++        for (const Polygon& p : list)
++            if (!pcw_gouraud(p.pcw) && p.count >= 3)
++                flat_vertices += 3u * (p.count - 2u);
++    staging_.resize((frame.vertices.size() + flat_vertices) * kFloatsPerVertex);
++    std::unordered_map<const Polygon*, std::uint32_t> flat_first;
+     float* out = staging_.data();
+     for (const Vertex& v : frame.vertices) {
+         out[0] = v.x;
+@@ -410,6 +429,36 @@ void Renderer::draw(VkCommandBuffer cmd, const Frame& frame, const FrameGeometry
+         out[13] = table_fog ? fog_table_value(geometry.fog, v.z) : 0.0f;
+         out += kFloatsPerVertex;
+     }
++    if (flat_vertices != 0) {
++        std::uint32_t flat_first_at = static_cast<std::uint32_t>(frame.vertices.size());
++        for (const auto& list : frame.lists) {
++            for (const Polygon& p : list) {
++                if (pcw_gouraud(p.pcw) || p.count < 3)
++                    continue;
++                flat_first.emplace(&p, flat_first_at);
++                for (std::uint32_t t = 0; t + 2 < p.count; ++t) {
++                    // Odd triangles of a strip are wound the other way; the third vertex is the
++                    // one the hardware takes the colours from in either case.
++                    const Vertex& a = frame.vertices[p.first + t];
++                    const Vertex& b = frame.vertices[p.first + t + 1];
++                    const Vertex& c = frame.vertices[p.first + t + 2];
++                    const Vertex* corners[3] = {(t & 1u) ? &b : &a, (t & 1u) ? &a : &b, &c};
++                    for (const Vertex* v : corners) {
++                        out[0] = v->x;
++                        out[1] = v->y;
++                        out[2] = v->z;
++                        out[3] = v->u;
++                        out[4] = v->v;
++                        unpack_colour(c.base, out + 5);
++                        unpack_colour(c.offset, out + 9);
++                        out[13] = table_fog ? fog_table_value(geometry.fog, v->z) : 0.0f;
++                        out += kFloatsPerVertex;
++                    }
++                    flat_first_at += 3;
++                }
++            }
++        }
++    }
+     const VkDeviceSize bytes = staging_.size() * sizeof(float);
+     // A ring of vertex buffers (dreamcomp): with renders pipelined, and with an interpolated
+     // frame drawn beside each real one, the buffer a previous draw is still reading must not be
+@@ -513,7 +562,17 @@ void Renderer::draw(VkCommandBuffer cmd, const Frame& frame, const FrameGeometry
              bound = VK_NULL_HANDLE;
          }
          const Polygon& p = *item.poly;
 +        // Bump maps are lighting data: shade them from the normal packed in the texel, with the
 +        // offset colour as the light (Flycast shaders.cpp), instead of drawing the normals as
 +        // colour. The fragment shader does the work; this only tells it which pass this is.
++        // The pass is on by default: the terrain is drawn once opaque and once as bump, and the
++        // bump polygons are flat shaded with a black base colour, so they darken the ground by
++        // the lit amount instead of painting over it. `DREAM_NO_BUMP` is the A/B switch.
 +        const bool bump = pcw_texture(p.pcw) && ((p.tcw >> 27) & 7u) == 4u;
-+        if (bump && !std::getenv("DREAM_BUMP"))
++        if (bump && std::getenv("DREAM_NO_BUMP"))
 +            continue;
          PipelineKey key{};
++        key.flat_list = flat_first.count(&p) ? 1u : 0u;
          key.depth_mode = isp_depth_mode(p.isp) & 7u;
          // As Flycast (pipeline.cpp): punch-through always GREATER_EQUAL with depth writes;
-@@ -547,6 +553,8 @@ void Renderer::draw(VkCommandBuffer cmd, const Frame& frame, const FrameGeometry
+         // translucent GREATER_EQUAL when the hardware sorts it.
+@@ -547,6 +606,8 @@ void Renderer::draw(VkCommandBuffer cmd, const Frame& frame, const FrameGeometry
          push.mode = 0;
          if (set) {
              push.mode = static_cast<std::int32_t>(tsp_shading_instruction(p.tsp)) | 4;
@@ -1196,6 +1347,19 @@ index 4c03034..0f798fe 100644
              if (tsp_ignore_texture_alpha(p.tsp))
                  push.mode |= 8;
              ++textured_polygons;
+@@ -591,7 +652,11 @@ void Renderer::draw(VkCommandBuffer cmd, const Frame& frame, const FrameGeometry
+         push.alpha_ref = geometry.alpha_ref;
+         vkCmdPushConstants(cmd, layout_, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
+                            0, sizeof push, &push);
+-        vkCmdDraw(cmd, p.count, 1, p.first, 0);
++        const auto flat = flat_first.find(&p);
++        if (flat != flat_first.end())
++            vkCmdDraw(cmd, 3u * (p.count - 2u), 1, flat->second, 0);
++        else
++            vkCmdDraw(cmd, p.count, 1, p.first, 0);
+         ++drawn_polygons;
+         drawn_vertices += p.count;
+     }
 diff --git a/engine/render/src/vk/texture_cache.cpp b/engine/render/src/vk/texture_cache.cpp
 index 913c441..a02f927 100644
 --- a/engine/render/src/vk/texture_cache.cpp
@@ -2954,6 +3118,13 @@ index f5e3923..c385221 100644
  TEST_CASE("the FAT marks the user area free and the system blocks taken") {
      MemoryCard c;
      c.format();
+diff --git a/engine/third_party/libchdr b/engine/third_party/libchdr
+index 8e7b8bd..72db197 160000
+--- a/engine/third_party/libchdr
++++ b/engine/third_party/libchdr
+@@ -1 +1 @@
+-Subproject commit 8e7b8bd32bc676b7e5c6b42fe7d2daca986c4a0d
++Subproject commit 72db197125ab29f1ef3bec4066884ec0e10851c8
 diff --git a/engine/third_party/unifont/README.md b/engine/third_party/unifont/README.md
 new file mode 100644
 index 0000000..3beef4c
