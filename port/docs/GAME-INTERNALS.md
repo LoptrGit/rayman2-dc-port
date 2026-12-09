@@ -293,8 +293,41 @@ confirmed the picture in game.
 Two capture notes for this spot. F11 writes the presented picture and the latest display list,
 and the `.txt` says how far apart they are (`guest frame 9596, presented frame 9579`), so the
 `.ppm` cannot be used to check a replay of the `.ta`. And the port renders at an internal
-resolution (`display: 1536x960` there), so `dream_render_view` needs `--width`/`--height` with
-that size or it draws a zoomed crop.
+resolution (`display: 1536x960` there), so `dream_render_view` takes the frame region from that
+`display:` line itself; `--width`/`--height` override it, and a name that is not a capture keeps
+the old 640x480 default.
+
+## Per-pixel translucency (2026-12-09)
+
+The Dreamcast sorts the translucent list per pixel, so two surfaces that intersect come out in
+depth order. The port sorted whole strips by their nearest vertex, which is right only while the
+strips do not overlap each other. The translucent list now goes into a per-pixel fragment list
+(16-byte records, following Flycast's Vulkan A-buffer) in a depth-only pass, and a full-screen
+resolve blends every pixel's list far to near with the TSP factors the guest asked for. It is on by
+default; `DREAM_NO_OIT=1` (`DREAM_OIT=0`) is the A/B switch. The buffer starts at six fragments per
+pixel and grows when a frame needs more, up to an eighth of the device's largest heap (512 MB at
+most); if even that is not enough the session falls back to strip sorting rather than dropping
+layers. The boot header and the run summary print the capacity, the peak of a frame and the frames
+over it, and `DREAM_OIT_FRAGMENTS` / `DREAM_OIT_CEILING` set the starting size and the cap.
+
+The pass needs the opaque frame's depth: the fragment shader writes `gl_FragDepth` for the sort and
+records the fragment, and both happen before Vulkan's depth test, so a fragment hidden behind a
+cliff would still be recorded and blended over it. The resolve applies the test itself against the
+depth the opaque pass left, while coplanar geometry (the terrain bump pass) still passes, as the
+hardware's `GREATER_EQUAL` does.
+
+Interpolation is refused while this is on: a blended frame is drawn with strip sorting while a real
+frame is per-pixel sorted, so on a 144 Hz display the two alternate and the title screen's
+translucent layers flicker. `fps` therefore defaults to `60`; `DREAM_NO_OIT=1` with `fps=120`
+brings the blended frames back.
+
+Verified: six F11 captures replayed through `dream_render_view --offscreen`; reversing the fragment
+insertion order (`DREAM_OIT_REVERSE`) changes no byte, so the sort is order-independent; against the
+strip sort the same frames differ by 0.09-0.16 mean abs over 1-7 % of pixels, at the intersecting
+surfaces rather than as a brightness shift, and the grass spot's luma moves 12.354 against 12.359,
+so the bump darkening survives. Cost on this machine: 4.68 s against 4.69 s over 300 frames.
+Engine: `dream_render_tests` 97/97, `dream_runtime_tests` 76/76, 300-frame run 0 untranslated /
+0 unmapped.
 
 ## Recompiler trap found here
 

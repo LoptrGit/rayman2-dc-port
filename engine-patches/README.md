@@ -43,6 +43,13 @@ git -C port/dreamcomp submodule update --init --recursive
   把光盘目录改名后仍能启动并跑 60 秒，与有盘运行同为 3596 帧、0 未翻译 / 0 未映射
 - 多卡：两张卡同时挂载，游戏对两张都发起块读取，并在第二张上执行了跳跳包配置
 - bump：同一捕获帧对比，跳过 bump 与开启光照有 458,816 个像素差异，跳过版本恢复地形纹理
+- 0.25（2026-12-09）：逐像素半透明在 6 张 F11 抓帧上 `DREAM_OIT_REVERSE` 反序插入零字节差异；
+  与条带排序差 0.09-0.16 平均差（1-7% 像素，集中在交叠处）；标题页峰值 5.2 M 片元、0 帧超限，
+  与条带排序 mean abs 0.067（修复前该画面缺失整层）；4000 帧峰值 8.46 M、0 超限；1720 帧 OIT 与
+  `DREAM_NO_OIT=1` 同为 28.41 s；窗口路径回放 capture-000 与 v0.24 发布镜像逐字节一致（MD5
+  `2A1D87D44BF126B07C1A42C026256906`）。补丁在 af722fb 工作树 `git apply --check` 通过，48 个文件中
+  47 个与 `23937a7` 逐字节一致（不含有意排除的 `libchdr` 子模块指针）。Engine:
+  `dream_render_tests` 97/97、`dream_runtime_tests` 76/76；300 帧与 4000 帧运行均 0 未翻译 / 0 未映射
 - 0.24（2026-12-09）：`dream_render_tests` 97/97、`dream_runtime_tests` 76/76；300 帧运行 0 未翻译 / 0 未映射；
   同一抓帧 bump 开/关 734 vs 722 个多边形、14.2% 像素有差异（开启后更暗更平）；
   补丁在 af722fb 工作树 `git apply --check` 通过，应用后 39 个文件与 f7a93ae 逐字节一致
@@ -58,3 +65,21 @@ git -C port/dreamcomp submodule update --init --recursive
 | `engine/render/src/view_main.cpp` | `dream_render_view` 从抓帧的 `.regs` 补 `shadow_scale` / fog / autosort，并打印要绘制的帧区域 |
 
 `v0.24` 的发布包就是用本补丁 + `port/` 构建的（exe 内嵌版本 0.24.0）。
+
+## 0.25 的追加改动（2026-12-09）
+
+在 0.24 之上：逐像素半透明，以及为它做的深度测试与缓冲自适应；插帧因此默认关闭。
+
+| 文件 | 作用 |
+|---|---|
+| `engine/render/src/vk/renderer.cpp`、`engine/render/include/.../vk/renderer.h`、`engine/render/shaders/geometry_oit.frag`、`oit_resolve.vert`、`oit_resolve.frag` | 半透明列表进逐像素 A-buffer（16 字节记录，照 Flycast 的 Vulkan 后端），全屏 resolve 按每个片元自己的 TSP 因子由远到近合成；`DREAM_NO_OIT=1` / `DREAM_OIT=0` 回退按条带排序 |
+| `engine/render/src/vk/offscreen.cpp`、`engine/render/include/.../vk/offscreen.h` | A-buffer 每帧量测用量（随帧拷回的 4 字节游标）并按需扩容，上限为显存最大堆的 1/8、最多 512 MB；到上限时退回条带排序而不是丢弃溢出的层；`DREAM_OIT_FRAGMENTS` 设起始值、`DREAM_OIT_CEILING` 设上限 |
+| `engine/render/src/vk/offscreen.cpp`（resolve 前的深度比较） | 片元写 `gl_FragDepth` 并入库都在深度测试之前，被不透明几何挡住的半透明层会被错误叠加（同帧亮度 +60%）；resolve 自己按不透明 pass 留下的深度剔除，共面地形 bump 仍按 `GREATER_EQUAL` 通过 |
+| `engine/render/src/view_main.cpp` | `dream_render_view --offscreen` 回放游戏真实的多 pass 路径（含逐像素排序）；不带 `--offscreen` 时提示该路径为条带排序 |
+| `engine/runtime/boot/boot_main.cpp`、`src/core.cpp`（dreamcomp 层） | 插帧默认关（`fps` 默认 `60`），逐像素半透明开启时拒绝插帧并说明恢复方式；启动头与运行摘要打印半透明模式、缓冲容量、峰值与超限帧数 |
+| `tools/build-steps.ps1`、`docs/TOOLS.md` | 沙箱内 ninja 建不了子进程管道时，按 `ninja -n -v` 的命令行逐条回放构建 |
+
+`v0.25` 的发布包就是用本补丁 + `port/` 构建的（exe 内嵌版本 0.25.0）。
+
+插帧与逐像素半透明互斥，原因是合成帧走条带排序、真实帧走逐像素排序，144 Hz 下两者交替会造成
+标题界面半透明闪烁。需要插帧时：`DREAM_NO_OIT=1`，并把 `fps` 设为 `120`。
