@@ -245,9 +245,16 @@ reading came from the command rewrites, not from actual reads.
 
 ## In-game settings and the UI language (2026-12-08)
 
-F1 or a pad's Select/Back opens the engine's settings card over the paused game. It has a
-**SETTINGS** page and a **CONTROLLER** page (bindings). The settings rows are supplied by
-`boot_main` and read/write `settings.ini` through `HostControls`:
+F1 or a pad's Select/Back opens the engine's settings card over the paused game. Its two pages --
+**设置** (the settings list) and **控制器** (bindings) -- are tabs side by side in the card's header
+since 2026-12-11: Tab or a pad's right shoulder switches, and so do the arrows (up from the first
+row puts the cursor on the tabs, left/right switch, down returns to the list), and the cursor lands
+on the new page's first row. The card is 16:9 at three quarters of the window's width and height (960x540 at 1280x720),
+the type is the player's own Microsoft YaHei at 27 px for a 720-tall window (the card grows to hold
+more rows, not bigger letters), and the list scrolls when a page is taller than the card. The card
+runs from the orange read off Rayman's hair to the purple of his clothes, rimmed in both colours at
+full strength, with one black ink and a breath of white for the cursor. The settings rows are
+supplied by `boot_main` and read/write `settings.ini` through `HostControls`:
 
 | Row | Key | Applied |
 |---|---|---|
@@ -256,6 +263,8 @@ F1 or a pad's Select/Back opens the engine's settings card over the paused game.
 | RESOLUTION | `scale` (1-8) | at the next vblank (`set_render_scale`) |
 | ASPECT | `aspect` (`original` / `expanded`) | immediately (`apply_live`) |
 | HUD LAYOUT | `hud_layout` (`edges` / `center`) | immediately |
+| FRAME RATE | `fps` (`60` / `auto` / `120`) | at the next vblank (`set_fps`) |
+| FPS COUNTER | `show_fps` | immediately (`set_show_fps`) |
 | FULLSCREEN | `fullscreen` | immediately |
 | RUMBLE | `rumble` (0-100) | immediately |
 | VOLUME | `volume` (0-100) | immediately |
@@ -272,6 +281,32 @@ Dreamcast input, reset); the device list is the window's keyboard and pads.
 and CJK from the atlas. A Chinese Windows starts in Chinese; `ui_language` and the LANGUAGE row
 override it, and the choice survives a restart. The card scrolls with a fixed footer when the
 rows do not fit, and the line height is 16 px for Chinese and 8 px for English.
+
+**The card itself (2026-12-11).** Players had two complaints about this screen: it answered about
+39 times a second (a key had to be pressed again and again) and it looked like a spreadsheet. It is
+drawn into a cached overlay layer now instead of into the frame -- drawing into the frame meant
+reading the whole picture back to the host on every present, 16 MB at 2560x1566 -- so a present
+costs one draw of a cached image and the screen answers every refresh (measured 18.60 ms a present
+at `fps = 60` against 25.41 ms before), a held direction repeats (320 ms, then every 45 ms), and a
+tap that goes down and up between two polls is latched instead of lost.
+
+It also wears the game now: a 16:9 card half the width and half the height of the picture (a quarter
+of it, and its list scrolls), iOS-sized corners, the game's own logo at the right of the header, and
+its two colours read off the disc's own picture of Rayman at startup -- the lit part of the commonest
+hue in the top band (his hair) and in the bottom band (his clothes). The picture is decoded at run
+time from the player's own disc (`files/PWBROWSER/LOGORAYMAN2.GIF` for the logo,
+`RAY_ANIM_26.GIF` for the colours), which is why nothing of the sort is in this repository;
+`--menu-art` and `--menu-colours` point them at other files, and a missing one leaves the drawn
+card.
+
+The game is a **console-subsystem application** (the port's `game/CMakeLists.txt` no longer sets
+`WIN32_EXECUTABLE`), so a double-click opens a console that shows the startup messages -- "No game
+data found...", a bad disc, `--help`, the banner -- and keeps them up when the run cannot start
+(including the "Press Enter to close"). Once the first frame is presented the console closes itself
+and the rest of the output goes to `rayman2-log.txt`; the switch uses `_dup2`, because `freopen` on
+stdout silently did nothing here and left an empty log. A console shared with a terminal that
+started the process is left alone, a redirected handle is left alone, `DREAM_CONSOLE=show` keeps
+the console and `DREAM_CONSOLE=log` sends everything to the file from the start.
 
 ## Terrain bump pass and flat shading (2026-12-09)
 
@@ -316,10 +351,48 @@ cliff would still be recorded and blended over it. The resolve applies the test 
 depth the opaque pass left, while coplanar geometry (the terrain bump pass) still passes, as the
 hardware's `GREATER_EQUAL` does.
 
-Interpolation is refused while this is on: a blended frame is drawn with strip sorting while a real
-frame is per-pixel sorted, so on a 144 Hz display the two alternate and the title screen's
-translucent layers flicker. `fps` therefore defaults to `60`; `DREAM_NO_OIT=1` with `fps=120`
-brings the blended frames back.
+Interpolation and per-pixel sorting now run together (0.26, 2026-12-10). The blended frame draws
+through the real frame's a-buffer: one pass and one fragment budget per game frame, one resolve
+descriptor set per target, and the blended frame brings only its own colour and depth images. So
+`fps = 120` keeps the per-pixel sort, and `DREAM_NO_OIT=1` now selects strip sorting for *both* kinds
+of frame (the memory ceiling does the same to both; letting the two alternate would be the flicker
+this fixes). `fps` still defaults to `60`; `auto` blends only above 60 Hz. The F1 settings screen has a `FRAME
+RATE` row (60 / 自动 / 120) since 2026-12-10: it switches at the next vblank, building or dropping
+the blended target live, so a player no longer edits `settings.ini` by hand. The row below it,
+`FPS COUNTER` (帧率显示), is the on-screen counter that F10 also toggles; both write `show_fps`, the
+row applies it at once, and the game starts with the counter up when the setting says so.
+
+Two presents per game frame cannot go through a vsync'd swapchain -- a refresh retires one flip, so
+the second present waits and the game halves -- so while blending is on the window presents
+immediately, and it goes back to vsync when the row is set to 60; the swapchain is rebuilt at the
+next frame, which is what makes stepping `FRAME RATE` in either direction at run time work
+(`DREAM_SWAPCHAIN_TRACE=1` prints the mode each time). Cost of the fix, 4000 real-time game frames
+at `fps = 120`: **69.0 s** and 16.72-16.75 ms a frame with 0 dropped / 0 underruns of audio,
+against 110.9 s with the audio queue drained. `DREAM_SHOT_INTERP` still writes blended frames, and the
+counter counts blended presents, so at `fps = 120` it reads what reached the screen (~90 FPS at
+1.00X in the attract demo, where the guest renders about 37 of its 60 frames a second and each
+rendered frame gets a blended one) rather than 60.
+
+0.26 verification: six consecutive presented frames on the title screen (1707x960) are byte-identical
+between `fps = 60` and `fps = 120`, so the blended frame does not disturb the real one; the blended
+frames differ from the strip-sorted replay of the same frames by 0.073 mean abs over 0.01 % of
+pixels (max 5/255, luma 99.283 against 99.274), and `DREAM_OIT_REVERSE` changes no byte of them, so
+they really are per-pixel sorted. Forcing the a-buffer ceiling makes blended *and* real frames
+byte-identical to the strip replay. 4000 game frames with 2485 blended frames cost 46.70 s sorted
+per pixel against 47.02 s by strip (one 157 MB budget, not two), peak 8,696,796 fragments, 0 frames
+over. `fps = auto` on the 144 Hz panel of this machine now starts with blending and sorting both on.
+A level scene (guest frame 1717, start of the first level) behaves the same: blended frames 0.250 mean
+abs from the strip sort over 0.6 % of pixels (luma +0.22), real frame 0.246 - the blended frame sorts
+the way the real one does, so there is no alternation to flicker. The target rebuild path (a
+RESOLUTION change in the settings menu) was driven twice in one session with a temporary test hook
+(scale 2 → 3 → 4): both targets and the a-buffer are rebuilt, and the blended frames afterwards are
+byte-identical to runs started at those scales (2560x1440 and 3413x1920), the a-buffer growing to its
+33.5 M ceiling with 0 frames over. Longer runs: 20,000 game frames at `fps = 60` draw 14,646 frames
+and cost 141 s with the same peak and the same picture as the released v0.25 binary on the same run
+(8,696,500 fragments, 0 frames over); 10,000 game frames at `fps = 120` draw 7,003 and blend 6,999 in
+120 s with 0 untranslated / 0 unmapped. Past ~10,000 game frames the attract demo reaches 750 call
+targets the translator never found; the interpreter runs them (0 unmapped) and the released v0.25
+build reports exactly the same 750, so that gap is older than 0.26.
 
 Verified: six F11 captures replayed through `dream_render_view --offscreen`; reversing the fragment
 insertion order (`DREAM_OIT_REVERSE`) changes no byte, so the sort is order-independent; against the

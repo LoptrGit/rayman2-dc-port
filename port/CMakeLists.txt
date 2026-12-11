@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(rayman2_recomp VERSION 0.25.0 LANGUAGES C CXX)
+project(rayman2_recomp VERSION 0.26.0 LANGUAGES C CXX)
 
 # Rayman 2: The Great Escape (Dreamcast, USA) as a native PC port, built with dreamcomp.
 # dreamcomp is the `dreamcomp/` submodule; a local checkout elsewhere can be used instead with

@@ -55,6 +55,14 @@ git -C port/dreamcomp submodule update --init --recursive
   补丁在 af722fb 工作树 `git apply --check` 通过，应用后 39 个文件与 f7a93ae 逐字节一致
   （不含补丁有意排除的 `libchdr` 子模块指针）
 
+- 0.26（2026-12-11）：插帧与逐像素半透明同时开启，4000 帧 @120 从 110.9 s 降到 68.97 s
+  （0 dropped / 0 underruns，fps=60 为 68.71 s）；`fps` 60->120->60 往返切换重建交换链并恢复
+  插帧；设置卡片 960x540、8 行、27 px 微软雅黑，边框 (255,202,10)->(255,31,195)；双击不再
+  创建控制台（PE subsystem 2）。补丁在 af722fb 工作树 `git apply --check` 通过，应用后除
+  `engine/third_party/libchdr` 子模块指针外与 `dcb339f` 逐字节一致。Engine：
+  `dream_render_tests` 99/99（203,973 断言）、`dream_runtime_tests` 76/76；300 帧 0 未翻译 /
+  0 未映射；capture-000 回放 MD5 `2A1D87D44BF126B07C1A42C026256906`。
+
 ## 0.24 的追加改动（2026-12-09）
 
 同一次补丁里只多下面这一项，其余与 0.23 相同：
@@ -81,5 +89,19 @@ git -C port/dreamcomp submodule update --init --recursive
 
 `v0.25` 的发布包就是用本补丁 + `port/` 构建的（exe 内嵌版本 0.25.0）。
 
-插帧与逐像素半透明互斥，原因是合成帧走条带排序、真实帧走逐像素排序，144 Hz 下两者交替会造成
-标题界面半透明闪烁。需要插帧时：`DREAM_NO_OIT=1`，并把 `fps` 设为 `120`。
+插帧与逐像素半透明在 0.25 里互斥，原因是合成帧走条带排序、真实帧走逐像素排序，144 Hz 下两者
+交替会造成标题界面半透明闪烁。需要插帧时：`DREAM_NO_OIT=1`，并把 `fps` 设为 `120`。
+0.26 起不再互斥：插帧时 present 自动改为 `IMMEDIATE`，真实帧与合成帧共用同一套逐像素排序。
+
+## 0.26 的追加改动（2026-12-11）
+
+在 0.25 之上：插帧与逐像素半透明共存、帧率往返切换、设置界面重做、无控制台窗口。
+
+| 文件 | 作用 |
+|---|---|
+| `engine/render/src/vk/window.cpp`、`engine/render/include/.../vk/window.h`、`engine/runtime/boot/boot_main.cpp` | 插帧期间自动改用 `IMMEDIATE` present（显式 `--present-mode` 仍优先，交换链在模式变化时重建）；`fps` 在 60/120 之间往返切换不再丢失插帧（`Renderer::release_oit_target` 归还 a-buffer 的 resolve 槽位）；插帧 target 不再每帧回读主机；计数器统计上屏的帧 |
+| `engine/render/src/input_menu.cpp`、`engine/render/include/.../input_menu.h`、`engine/render/src/system_font.cpp`（新增）、`engine/render/include/.../system_font.h`（新增）、`engine/render/CMakeLists.txt` | 设置卡片重做：画面 3/4 的 16:9、真实圆角、橙->紫满饱和描边、黑色微软雅黑（GDI 从系统已装字体取，不打包字体；非 Windows 或无该字体时回退位图字体）；设置与控制器两个横向页签（Tab 或手柄右肩）；颜色仍从玩家光盘里的雷曼图片取 |
+| `engine/render/src/ui_text_strings.inc`、`engine/runtime/boot/boot_main.cpp` | 页签与提示文案；`DREAM_MENU_AT=N` / `DREAM_MENU_PAGE=controller` 无键盘截图钩子 |
+| `engine/render/src/gif.cpp`（新增）、`engine/render/include/.../gif.h`（新增）、`engine/render/tests/test_gif.cpp`（新增）、`engine/render/src/input_menu.cpp`、`engine/runtime/boot/boot_main.cpp` | GIF 解码器（首帧、全局/局部调色板、透明、隔行、子块链，截断报错）；菜单从光盘的 `files/PWBROWSER/*.GIF` 读 logo 与配色，仓库不含任何游戏美术 |
+
+`v0.26` 的发布包就是用本补丁 + `port/` 构建的（exe 内嵌版本 0.26.0）。
