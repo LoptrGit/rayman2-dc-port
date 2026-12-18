@@ -105,3 +105,17 @@ git -C port/dreamcomp submodule update --init --recursive
 | `engine/render/src/gif.cpp`（新增）、`engine/render/include/.../gif.h`（新增）、`engine/render/tests/test_gif.cpp`（新增）、`engine/render/src/input_menu.cpp`、`engine/runtime/boot/boot_main.cpp` | GIF 解码器（首帧、全局/局部调色板、透明、隔行、子块链，截断报错）；菜单从光盘的 `files/PWBROWSER/*.GIF` 读 logo 与配色，仓库不含任何游戏美术 |
 
 `v0.26` 的发布包就是用本补丁 + `port/` 构建的（exe 内嵌版本 0.26.0）。
+
+## 0.27 的追加改动（2026-12-17）
+
+音频爆音修复：sink 自己做 44.1 kHz 到设备原生率的转换，SDL 频率比恒 1；队列按毫秒控制、开流前预填、退出淡出。
+
+| 文件 | 作用 |
+|---|---|
+| `engine/audio/include/dream/audio/rate_convert.h`（新增） | 24 抽头 windowed-sinc 多相插值器（4096 相位、连续小数相位）；真实音乐残余 -53.0 dB（SDL ratio 1.005 为 -41.2 dB） |
+| `engine/audio/include/dream/audio/sink.h`、`engine/audio/src/sdl_sink.cpp` | 按设备原生率开流；预填 100 ms；目标 100 ms / 高水位 400 ms 按毫秒折算；双窗口平均控制器（slow 192 块≈2.2 s、gain 0.02、dead_zone 1%、修正死区 min_change 0.05%；fast 16 块应急 <0.65 / >1.35 倍目标、gain 0.08、上限 2%）；20 ms 余弦淡出并等队列播完；`Sink::ratio` 记录转换器真实 correction |
+| `engine/audio/CMakeLists.txt`、`engine/audio/tests/test_rate_convert.cpp`（新增） | `dream_audio_tests`（19 项检查）+ CTest `audio.resampler` |
+
+`v0.27` 的发布包就是用本补丁 + `port/` 构建的（exe 内嵌版本 0.27.0；`-DDREAMCOMP_FRONTEND=OFF`，与 0.26 相同，无 RmlUi 启动器）。
+
+验证（2026-12-17）：`dream_render_tests` 99/99、`dream_runtime_tests` 76/76、`dream_audio_tests` 19/19；300 帧 0 未翻译 / 0 未映射；capture-000 回放 MD5 `2A1D87D44BF126B07C1A42C026256906`；sink 套件全过（real 20 s 稳态 ratio 0.9991–1.0002 pp 0.0012；hitch 2.56 s 回填、ratio min 0.9800）；60 s 真机 0 dropped / 0 underruns，稳态 ratio 0.9992–1.0002（pp 0.0010）、队列 3234–5702；1200 帧磁盘抓包 0 dropped / 0 underruns、零值缺口 0、mixer 0 clicks；Flycast 2.7 对照相关 0.9310、RMS +0.48 dB、>12 kHz +0.15 dB、削顶 6 样本（0.0011%）vs 0，5/5 PASS。

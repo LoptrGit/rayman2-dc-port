@@ -14,10 +14,10 @@ index f61252c..fe83fc2 100644
        COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_RUNTIME_DLLS:${id}_boot>
                $<TARGET_FILE_DIR:${id}_boot>
 diff --git a/docs/DECISIONS.md b/docs/DECISIONS.md
-index 9fb5de6..ed5fd96 100644
+index 9fb5de6..86531f9 100644
 --- a/docs/DECISIONS.md
 +++ b/docs/DECISIONS.md
-@@ -17,4 +17,7 @@ that supersedes the old one; entries are never rewritten. The engine's own ADRs
+@@ -17,4 +17,8 @@ that supersedes the old one; entries are never rewritten. The engine's own ADRs
  | D-009 | 2026-10-06 | **Latency defaults to "Standard" (Vulkan swapchain); "Low" (DXGI flip-model presentation on Windows) is opt-in** | DXGI by default | Measured on Daniel's laptop: Standard never repeats a frame (~48 ms); Low is ~35 ms but repeats frames whenever one is late (25-53 a minute on battery). Pacing first; Low for machines with headroom | Claude, on Daniel's "build the DXGI path" and "good frame pacing" |
  | D-010 | 2026-10-06 | **Sharp 2D on by default** (`sharp_2d`): textured quads that are screen-aligned, flat, on whole console pixels and map one texel per pixel are point sampled | keep bilinear everywhere (glyph frames at 2x+); a UV clamp in the shader (engine change, more work) | Point sampling is exactly what bilinear gives at the console's 1x, so the upscaled picture equals the original; no engine change. Setting kept: HUD art looks softer with bilinear and Daniel may prefer that | Claude (autonomous), logged; Daniel to confirm the look |
  | D-011 | 2026-10-06 | **`--aspect W:H` on the command line fixes the view shape for the run; the saved `aspect` keeps meaning original / expanded** | make `aspect = 21:9` a saved fixed shape | Tests need 21:9 / 32:9 shots without such a screen; changing what a saved value means would alter players' existing settings | Claude (autonomous), logged |
@@ -26,6 +26,7 @@ index 9fb5de6..ed5fd96 100644
 +| D-014 | 2026-12-10 | **Interpolation presents without vsync**: while two frames are presented per game frame the window asks for `IMMEDIATE` (mailbox second, vsync only as a last resort) and rebuilds the swapchain when that answer changes at run time. An explicit `--present-mode` still wins, so a benchmark can ask for vsync | (a) keep FIFO and accept half rate; (b) a deeper FIFO swapchain; (c) mailbox; (d) immediate | Measured on the 144 Hz panel, 4000 real-time game frames at `fps = 120`: 110.2-110.9 s under FIFO (27.09 ms per game frame, the audio queue drained), 75.4 s under mailbox but 9 of 10 blended presents never counted, 69.3-70.5 s under immediate with 0 dropped / 0 underruns -- which is what `fps = 60` already costs (68.7 s). (b) cannot help: a refresh retires one flip whatever the image count. Tearing is not at risk in a window or borderless fullscreen, which the desktop composites; there is no exclusive-fullscreen path | Claude (autonomous), the 0.26 goal |
 +| D-015 | 2026-12-11 | **A launched game shows no console of its own**: the console is hidden and stdout/stderr go to `rayman2-log.txt` in the working directory, unless the process was started from a terminal or `DREAM_CONSOLE=show` | (a) hide ours and log to a file; (b) ship a GUI-subsystem build with no console at all; (c) leave it as it was | (b) loses stdout for every `--dump-*` and `--help` use and means a second build to keep both; (c) is what players complained about (a console over the game that ends the run if closed). (a) keeps one binary, keeps a log for bug reports, and leaves a terminal launch alone | Claude (autonomous), on player feedback |
 +| D-016 | 2026-12-11 | **The settings card is set in the player's own Microsoft YaHei**, selected from the fonts the host already has at run time and rasterised with GDI into the card's buffer; no font is bundled, and a host without the face (or a non-Windows build) keeps the engine's bitmap font and layout | (a) bundle a TTF and rasterise it with stb_truetype; (b) add SDL_ttf and still need a face; (c) keep the bitmap font | The card is the one place a player reads 27 px text; a 5x7 pixel face and a 16x16 CJK grid were never going to look like the rest of the port. (a) redistributes somebody's font (a CJK face is megabytes) and goes against the no-bundled-data rule; SDL_ttf adds a dependency and still needs a face; GDI is already part of the Windows toolchain, gives anti-aliased glyphs and finds the font the player's system ships. The cost is that this screen's type is Windows-only, with the bitmap font as the fallback, and that every measurement on the card follows the face actually selected (done) | Claude (autonomous), on player feedback |
++| D-017 | 2026-12-11 | **Supersedes D-015: the game is a console-subsystem application again**, so a double-click's console shows the startup messages and stays on any failure; once the first frame is presented the console closes and output moves to `rayman2-log.txt`. A console shared with a terminal, a redirected handle and `DREAM_CONSOLE=show` are left alone | (a) the GUI-subsystem build of D-015 (no console at all); (b) console subsystem, hide it once the game starts; (c) keep a console for the whole run | (a) left a player with no visible reason when data was missing: "No game data found... Press Enter" went to a file nobody opens. (b) keeps the message readable and the console out of the way once the game runs; (c) is what players complained about. `DREAM_CONSOLE=log` still forces the file from the start | Claude (autonomous), on player feedback |
 diff --git a/docs/INTERPOLATION.md b/docs/INTERPOLATION.md
 index 1030456..9a3ed5d 100644
 --- a/docs/INTERPOLATION.md
@@ -172,10 +173,10 @@ index d163baa..4fa45ad 100644
  Engine-level instruments (flags of the port executable, `--help`): `--suggest-config`,
  `--interpret`, `--write-hash`, `--write-log-range`, `--dump-*`, `--capture-at`, `--wav`,
 diff --git a/docs/engine-changes.md b/docs/engine-changes.md
-index c3a7035..509fc2d 100644
+index c3a7035..1846614 100644
 --- a/docs/engine-changes.md
 +++ b/docs/engine-changes.md
-@@ -97,6 +97,71 @@ then re-check every row below (a row whose change upstream absorbed is moved to
+@@ -97,6 +97,74 @@ then re-check every row below (a row whose change upstream absorbed is moved to
  | 2026-11-09 | `engine/render/src/interpolate.cpp` | Within a group of identical strips, `match_frames` assigns the nearest pairs first (sorted candidates; groups above 65536 candidate pairs keep the per-strip nearest pick) | Rayman 2 name entry: a letter turned into a third "A" took the next A's partner, which took the last one's, so the A's jumped (seen by the user). Scripted reproduction did not change the letter; confirmed gone by the user | not offered yet |
  | 2026-11-09 | `engine/runtime/boot/boot_main.cpp`, `engine/runtime/include/dream/runtime/hle/flash.h`, `engine/runtime/src/hle/flash.cpp` | `--language NAME` (english default, french, german, spanish, italian, japanese; `language_from_name`) sets the synthesised flash's language instead of hard-coded English; a loaded `--flash` keeps its own | Multi-language discs (Rayman 2 USA: En/Fr/De/Es/It) follow the console language; dreamcomp's `language` setting passes it. Checked: Rayman 2 menus in German with `--set language=german` | not offered yet |
  
@@ -243,10 +244,869 @@ index c3a7035..509fc2d 100644
 +| 2026-12-11 | `engine/render/include/dream/render/input_menu.h`, `engine/render/src/input_menu.cpp`, `engine/runtime/boot/boot_main.cpp` | The settings card is a 16:9 card half the width and half the height of the picture -- a quarter of it, so the game still frames it -- and its list scrolls instead of shrinking until nobody can read it. Its two colours are read off the game's own picture of Rayman at startup: the lit part of the commonest hue in the picture's top band (his hair) and in its bottom band (his clothes), instead of a palette written by hand (`--menu-colours`, or `DREAM_MENU_COLOURS`). The mascot that stood in the corner is gone: it sat over the rows. The game is a window rather than a console application as well (`WIN32_EXECUTABLE`, set in the port's CMakeLists), so no console is created at all | The player asked for the 16:9 quarter, for the colours read off the picture rather than guessed, and for no console window. Checked in the window at 1280x720: card 640x360 (exactly a quarter of the picture), top-left (197,155,60) shading into bottom-right (74,54,68), `menu colours: ... (hair FF49C0F3, clothes FF95729E)` read from `files/PWBROWSER/RAY_ANIM_26.GIF`, and the built exe's PE header says subsystem 2 (windows) where the previous one said 3 (console). 99/99 and 76/76 | not offered yet |
 +
 +| 2026-12-11 | `engine/render/include/dream/render/system_font.h`, `engine/render/src/system_font.cpp`, `engine/render/CMakeLists.txt`, `engine/render/include/dream/render/input_menu.h`, `engine/render/src/input_menu.cpp`, `engine/render/include/dream/render/vk/window.h`, `engine/render/src/vk/window.cpp`, `engine/render/src/ui_text_strings.inc`, `engine/render/tests/test_input_menu.cpp`, `engine/runtime/boot/boot_main.cpp` | The settings card is the sheet the player settled on. It is three quarters of the picture's width and height (960x540 at 1280x720), so eight rows fit at the same 27 px type. The corner test measured the distance from the corner instead of from the circle's centre, so every card drawn so far was square: fixing it makes the radius visible. The card is outlined in its own two colours at full strength (a lit orange end and a lit purple end), brighter and more saturated than the washed fill, in a rim `2 * s` thick. The two pages sit side by side as tabs in the header (设置 / 控制器), switched with Tab or a pad's right shoulder, and the rows that used to lead to the other page are gone; the header, the logo and the hint moved inside the rounded corners. Type is the host's own Microsoft YaHei: `system_font.cpp` selects the face from the fonts Windows already has, rasterises a line into a small 32-bit DIB with GDI and copies the coverage into the premultiplied card buffer, so no font is bundled and a non-Windows build (or a host without the face) keeps the bitmap font. The type follows the window, not the card, so enlarging the card adds rows rather than bigger letters. All card type is one ink (black), the selection is a breath of white, and the water streaks, grass silhouette and title bar are gone. The two colours read off the game's own picture are stretched to the saturation and value the card wants (the hue stays the picture's) | Player feedback on the first 0.26 card: "变成圆角", "橙色和紫色对比太弱，都更亮", "边框用更亮的橙色和紫色，比内部更鲜艳", "字体改成微软雅黑", "颜色统一为黑色", "控制器单独列出来，做成两个横向页签", "卡片放大 1.5 倍、字号不变". Measured at 1280x720: card 960x540, eight rows visible, rim ends (255,202,10) and (255,31,195), fill (240,166,5) -> (167,68,140), the type 27 px on every row, and `DREAM_MENU_PAGE=controller` captures the second tab. `dream_render_tests` 99/99 (203,973 assertions), `dream_runtime_tests` 76/76, 300 frames 0 untranslated / 0 unmapped | not offered yet |
++| 2026-12-11 | `engine/render/src/input_menu.cpp`, `engine/render/include/dream/render/input_menu.h`, `engine/render/tests/test_input_menu.cpp`, `engine/runtime/boot/boot_main.cpp` | The page tabs are reachable with the arrows as well as Tab: up from the first row puts the cursor on the tabs (a black ring shows it), left/right switch pages, down returns to the list, and Tab or a pad's right shoulder still switch without focusing them. The console a console-subsystem build opens is part of the design now: it shows the startup messages -- no game data, a bad disc, --help, the banner -- and closes itself once the first frame is presented, when output moves to `rayman2-log.txt`; a run that fails before that keeps the console. The log switch uses `_dup2` rather than `freopen`: `freopen` on stdout silently did nothing in this build and left an empty log | Player feedback: "方向键不方便切页签" and "去掉 cmd 窗口后，缺数据时没有提示了；改成窗口先出现，游戏正常跑起来再消失". Window checks: at 0.3 s the process has a `ConsoleWindowClass` window and no SDL window; at 3 s only `SDL_app` (the console is gone); with no data at 3 s the console is still there, waiting. A 120-frame run leaves a 4,462-byte `rayman2-log.txt` ending with the run summary. `dream_render_tests` 99/99 (203,976 assertions), `dream_runtime_tests` 76/76 | not offered yet |
++
++| 2026-12-17 | `engine/audio/include/dream/audio/rate_convert.h` (new), `engine/audio/include/dream/audio/sink.h`, `engine/audio/src/sdl_sink.cpp`, `engine/audio/CMakeLists.txt`, `engine/audio/tests/test_rate_convert.cpp` (new) | The sink converts the AICA's 44.1 kHz to the device's own rate itself (24-tap windowed-sinc polyphase interpolator, continuous fractional read position) and opens SDL's stream at the device rate; SDL's frequency ratio is never touched. On the game's own music (44.1->48 kHz, same-speed scipy reference, per-window sub-sample alignment) SDL's ratio path gives -52.6 dB at ratio 1.0 but -41.2 dB at ratio 1.005, while the new interpolator gives -53.0 dB at 0 % and +0.5 % correction; a 4 kHz tone is 85.6 dB SNR (SDL ratio path 83-84 dB on the same tone). The queue controller works in milliseconds at the device rate (target 100 ms, high water 400 ms), starts with the target depth of silence queued, and drops input only above 400 ms. Because SDL_GetAudioStreamQueued is a staircase (the device pulls 512-frame chunks; the reading jumps by up to 10.7 % of the 100 ms target at 48 kHz), the controller averages one sample per 512-frame input block: a slow average over the last 192 blocks (~2.2 s) drives a proportional correction (gain 0.02, dead zone 1 % of target, and a 0.05 % dead band on the correction itself), and a fast average over 16 blocks (~0.19 s) triggers an emergency proportional correction (gain 0.08, clamped to 2 %) when the queue is below 65 % or above 135 % of target. The 2 % limit is the same in the sink (`max_skew`) and in `RateConverter` (`kMaxCorrection`), and `Sink::ratio` reports the converter's real `correction()`. `flush()` appends a 20 ms cosine fade from the last output sample to zero and `close()` waits (up to 0.5 s) for the queue to play out before destroying the stream. New CTest `audio.resampler` (`dream_audio_tests`, 19 checks: 1:1 pass-through, lengths, tone SNR at 0/+2%/-2%, the 2 % clamp, continuity, empty produce) is built by verify-baseline.ps1; `DREAM_AUDIO_DEVICE_RATE`, `DREAM_AUDIO_NO_RATECONTROL` and `DREAM_AUDIO_TRACE` are diagnostic hooks | 3600-frame (60 s) windowed run on the 48 kHz device (final exe 0.27.0, no RmlUi frontend, 92178993...): 2,648,891 samples, 0 dropped / 0 underruns, 5503 still queued, playback ratio 1.0002, ratio 0.9992-1.0002 (steady state t>=10 s: 0.9992-1.0002, peak-to-peak 0.0010 ≈ 1.7 cent, 4 changes in 50 s), queue 3234-5702 around the 4800 target; 1200-frame disk capture: 883,225 samples, 0 dropped / 0 underruns, 6597 still queued, playback ratio 1.0059, device.wav 889,856 frames, 0 silence gap in the music (>=8 frames criterion), audio_check.py mixer L/R 0 clicks; device L 0 / R 2 boundary clicks at 9.672 s (jump 3297, local 260) and 11.780 s (jump 3409, local 263) matching source transients already in the mixer; sink test suite (real 20 s, hitch, 96 kHz, 192 kHz, fade): ALL SINK CHECKS PASSED - real 20 s steady-state ratio 0.9991-1.0002 pp 0.0012, 2 changes; hitch 2.56 s recovery with 2 % correction (ratio min 0.9800) and steady-state ratio 0.9975-0.9991 pp 0.0016, 3 changes; 96 kHz steady-state ratio 1.0019 pp 0.0000, 192 kHz 1.0018-1.0028 pp 0.0010, targets 9600/19200 frames; fade steady window skipped and tail decays to zero; Flycast 2.7 comparison on the final device output (results/flycast_compare.log): correlation 0.9310 (normalized), RMS +0.48 dB (5364.4 vs 5073.2), peak +0.00 dB (32768 vs 32761), >12 kHz +0.15 dB (-33.9 vs -34.0 dB), clipped 6 vs 0 samples (0.0011 %) - 5/5 criteria PASS; dream_render_tests 99/99, dream_runtime_tests 76/76, dream_audio_tests 19/19, 300 frames 0 untranslated / 0 unmapped, capture-000 replay 2A1D87D4...; built like 0.26 with -DDREAMCOMP_FRONTEND=OFF (no RmlUi launcher/overlay; double-click plays directly, F1 / pad Select-Back open the engine's InputMenu, no frontend/ assets needed) | not offered yet |
 +
  ## Upstreamed
  
  None yet.
+diff --git a/engine/audio/CMakeLists.txt b/engine/audio/CMakeLists.txt
+index dc300c8..105fae3 100644
+--- a/engine/audio/CMakeLists.txt
++++ b/engine/audio/CMakeLists.txt
+@@ -13,3 +13,11 @@ target_link_libraries(dream_audio PUBLIC SDL3::SDL3)
+ dream_target_defaults(dream_audio)
+ add_library(dream::audio ALIAS dream_audio)
+ message(STATUS "dream::audio: SDL3 playback enabled")
++
++if(DREAM_BUILD_TESTS)
++  add_executable(dream_audio_tests tests/test_rate_convert.cpp)
++  target_include_directories(dream_audio_tests PRIVATE include)
++  target_compile_features(dream_audio_tests PRIVATE cxx_std_20)
++  dream_target_defaults(dream_audio_tests)
++  add_test(NAME audio.resampler COMMAND dream_audio_tests)
++endif()
+diff --git a/engine/audio/include/dream/audio/rate_convert.h b/engine/audio/include/dream/audio/rate_convert.h
+new file mode 100644
+index 0000000..bb0bcf8
+--- /dev/null
++++ b/engine/audio/include/dream/audio/rate_convert.h
+@@ -0,0 +1,176 @@
++// Fractional-delay resampler for the audio sink (dreamcomp).
++//
++// Why not SDL's: SDL_SetAudioStreamFrequencyRatio (SDL 3.4.18) is measurably worse once the ratio
++// leaves 1.0. On the game's own music, 44.1 -> 48 kHz, against a same-speed scipy reference aligned
++// per window, SDL's stream measures -52.6 dB residual at ratio 1.0 but -41.2 dB at ratio 1.005
++// (4-10 kHz band -29 dB); a fixed-rate conversion sits at -53 dB. A 4 kHz tone passes both (83-86 dB
++// SNR), so music is what exposes it. Every drift correction used to go through that path.
++//
++// This one is a windowed-sinc polyphase interpolator whose fractional read position is a double:
++// the drift correction changes the step, never the phase, so there is no discontinuity when the
++// correction changes. At 44.1 -> 48 kHz a 4 kHz tone measures 0.74 LSB rms error (85.6 dB SNR)
++// against a fitted reference; at 1:1 with no correction the sample passes through untouched.
++#pragma once
++
++#include <algorithm>
++#include <cmath>
++#include <cstddef>
++#include <cstdint>
++#include <deque>
++#include <vector>
++
++namespace dream::audio {
++
++// Local pi: M_PI is not a standard macro, and <cmath> does not define it in strict C++ mode.
++constexpr double kPi = 3.14159265358979323846;
++
++class RateConverter {
++public:
++    static constexpr int kTaps = 24;       // kernel width in input frames (even)
++    static constexpr int kPhases = 4096;   // fractional-delay table resolution (1/4096 sample)
++    static constexpr int kAhead = kTaps / 2;
++    // Hard limit on the drift correction, whatever a caller asks for. The sink's max_skew is 2 %;
++    // the clamp lives here too so the step the audio thread uses and the reported correction can
++    // never disagree.
++    static constexpr double kMaxCorrection = 0.02;
++
++    // in_rate: what the guest produces (the AICA's 44.1 kHz). out_rate: what the device plays.
++    void configure(double in_rate, double out_rate) {
++        in_rate_ = in_rate > 0 ? in_rate : 44100.0;
++        out_rate_ = out_rate > 0 ? out_rate : 44100.0;
++        base_step_ = in_rate_ / out_rate_;
++        step_ = base_step_;
++        // Cutoff at 95 % of the lower Nyquist rate, so upsampling keeps the whole band and
++        // downsampling filters before decimating.
++        cutoff_ = 0.95 * std::min(1.0, out_rate_ / in_rate_);
++        build_table();
++        reset();
++    }
++
++    // Starts a stream: the history before time 0 is silence, so the first output frame is frame 0
++    // of the input and no output is lost at the start.
++    void reset() {
++        left_.clear();
++        right_.clear();
++        left_.assign(static_cast<std::size_t>(kAhead), 0.0f);
++        right_.assign(static_cast<std::size_t>(kAhead), 0.0f);
++        base_ = -kAhead;
++        read_ = 0.0;
++    }
++
++    // Interleaved stereo input frames.
++    void push(const std::int16_t* frames, std::size_t count) {
++        for (std::size_t i = 0; i < count; ++i) {
++            left_.push_back(static_cast<float>(frames[2 * i]));
++            right_.push_back(static_cast<float>(frames[2 * i + 1]));
++        }
++        // Guard against a stalled device: never keep more than a second of history.
++        while (left_.size() > static_cast<std::size_t>(in_rate_) + kAhead) {
++            left_.pop_front();
++            right_.pop_front();
++            ++base_;
++        }
++        if (read_ < static_cast<double>(base_))
++            read_ = static_cast<double>(base_);
++    }
++
++    // Produce up to `max_frames` output frames; returns how many were written. Bounded: returns
++    // early when the input cannot reach the next output position.
++    std::size_t produce(std::int16_t* out, std::size_t max_frames) {
++        std::size_t produced = 0;
++        while (produced < max_frames) {
++            const long long pos = static_cast<long long>(std::floor(read_));
++            const long long have_end = base_ + static_cast<long long>(left_.size());
++            if (have_end < pos + kAhead)     // the kernel needs up to pos + kAhead - 1
++                break;
++            const long long centre = pos - kAhead;
++            if (centre < base_) {            // history already dropped: skip ahead, never read behind
++                read_ = static_cast<double>(base_) + kAhead;
++                continue;
++            }
++            const std::size_t offset = static_cast<std::size_t>(centre - base_);
++            const double frac = read_ - static_cast<double>(pos);
++            if (frac == 0.0 && step_ == 1.0 && base_step_ == 1.0) {
++                // 1:1 stream with no drift correction: pass the sample through untouched.
++                const float l = left_[offset + kAhead];
++                const float r = right_[offset + kAhead];
++                out[2 * produced + 0] = to_s16(l);
++                out[2 * produced + 1] = to_s16(r);
++            } else {
++                const int phase = std::min(kPhases - 1, static_cast<int>(frac * kPhases));
++                const float* w = &table_[static_cast<std::size_t>(phase) * kTaps];
++                float l = 0.0f, r = 0.0f;
++                for (int k = 0; k < kTaps; ++k) {
++                    l += w[k] * left_[offset + static_cast<std::size_t>(k)];
++                    r += w[k] * right_[offset + static_cast<std::size_t>(k)];
++                }
++                out[2 * produced + 0] = to_s16(l);
++                out[2 * produced + 1] = to_s16(r);
++            }
++            ++produced;
++            read_ += step_;
++            // Drop what the kernel can no longer reach; keep kAhead frames of history.
++            while (read_ - static_cast<double>(base_) > static_cast<double>(kAhead + 1)) {
++                left_.pop_front();
++                right_.pop_front();
++                ++base_;
++            }
++        }
++        return produced;
++    }
++
++    // Input frames still waiting to be turned into output, expressed in output frames.
++    double buffered_output_frames() const {
++        const double pending = static_cast<double>(base_ + static_cast<long long>(left_.size())) - read_;
++        return pending > 0.0 ? pending / base_step_ : 0.0;
++    }
++
++    // Drift correction: 0 is the exact rate; `limit` (default: the 2 % hard limit) bounds it.
++    void set_correction(double correction, double limit = kMaxCorrection) {
++        const double lim = std::min(std::fabs(limit), kMaxCorrection);
++        correction = std::clamp(correction, -lim, lim);
++        step_ = base_step_ * (1.0 + correction);
++    }
++    double correction() const { return step_ / base_step_ - 1.0; }
++    double step() const { return step_; }
++
++private:
++    static std::int16_t to_s16(float v) {
++        v = std::clamp(v, -32768.0f, 32767.0f);
++        return static_cast<std::int16_t>(std::lrint(v));
++    }
++
++    void build_table() {
++        table_.assign(static_cast<std::size_t>(kPhases) * kTaps, 0.0f);
++        for (int p = 0; p < kPhases; ++p) {
++            const double frac = static_cast<double>(p) / kPhases;
++            double sum = 0.0;
++            for (int k = 0; k < kTaps; ++k) {
++                // Input sample k sits at time (k - kAhead); the output position is frac samples
++                // after the integer position, so the distance is (k - kAhead - frac).
++                const double x = static_cast<double>(k) - static_cast<double>(kAhead) - frac;
++                const double sinc = x == 0.0 ? 1.0 : std::sin(kPi * cutoff_ * x) / (kPi * cutoff_ * x);
++                // Blackman window over the kernel.
++                const double t = static_cast<double>(k) / static_cast<double>(kTaps - 1);
++                const double window = 0.42 - 0.5 * std::cos(2.0 * kPi * t) + 0.08 * std::cos(4.0 * kPi * t);
++                const double w = cutoff_ * sinc * window;
++                table_[static_cast<std::size_t>(p) * kTaps + k] = static_cast<float>(w);
++                sum += w;
++            }
++            if (sum != 0.0) {   // unity gain at DC for every phase
++                for (int k = 0; k < kTaps; ++k)
++                    table_[static_cast<std::size_t>(p) * kTaps + k] = static_cast<float>(
++                        table_[static_cast<std::size_t>(p) * kTaps + k] / sum);
++            }
++        }
++    }
++
++    double in_rate_ = 44100.0, out_rate_ = 44100.0;
++    double base_step_ = 1.0, step_ = 1.0, cutoff_ = 0.95;
++    double read_ = 0.0;
++    long long base_ = 0;
++    std::deque<float> left_, right_;
++    std::vector<float> table_;
++};
++
++}  // namespace dream::audio
+diff --git a/engine/audio/include/dream/audio/sink.h b/engine/audio/include/dream/audio/sink.h
+index 8ce755e..029dc4a 100644
+--- a/engine/audio/include/dream/audio/sink.h
++++ b/engine/audio/include/dream/audio/sink.h
+@@ -1,21 +1,24 @@
+ // Audio output (WP2.5).
+ //
+ // The AICA produces one stereo sample per 44.1 kHz tick of the guest's virtual clock. The host's
+-// sound device consumes samples on its own real clock and never waits. Those two clocks are not the
+-// same clock, and everything awkward about audio output follows from that: run the guest faster
+-// than real time and samples pile up, slower and the device runs dry.
++// sound device consumes samples on its own real clock and never waits; those are not the same clock,
++// so the sink converts the guest rate to the device's own rate (rate_convert.h) and holds the queue
++// near a target depth by nudging the conversion ratio by a fraction of a percent.
+ //
+-// This is deliberately a queue and not a resampler. The launcher already paces the guest against
+-// the wall clock in windowed mode, so the two rates agree to within the jitter of a frame; the sink
+-// only has to absorb that jitter and say plainly when it could not. A title that needs more than
+-// that will show up as a non-zero dropped or starved count, which is the signal to do something
+-// cleverer rather than a reason to do it now.
++// The conversion is this layer's own, not SDL's: SDL_SetAudioStreamFrequencyRatio in SDL 3.4.18 is
++// measurably worse on the game's own music (44.1 -> 48 kHz, same-speed scipy reference, aligned per
++// window): -52.6 dB residual at ratio 1.0, only -41.2 dB at ratio 1.005 (4-10 kHz band -29 dB,
++// where a fixed-rate conversion sits at -53 dB). A 4 kHz tone passes both (83-86 dB SNR). The
++// continuous-phase interpolator moves the correction in >=0.05 % steps from a 2.2 s queue average
++// (1 % dead zone; 0.19 s emergency average); SDL's ratio stays 1 and drift is handled here.
+ #pragma once
+ 
+ #include <cstdint>
+ #include <string>
+ #include <vector>
+ 
++#include "dream/audio/rate_convert.h"
++
+ struct SDL_AudioStream;
+ 
+ namespace dream::audio {
+@@ -27,46 +30,93 @@ public:
+     Sink(const Sink&) = delete;
+     Sink& operator=(const Sink&) = delete;
+ 
+-    // Opens the default playback device as 16-bit stereo at `rate`. False with error() set when
+-    // there is no device, which is an ordinary outcome on a build machine and not a failure worth
+-    // stopping a run for.
++    // Opens the default playback device at its own rate and converts from `rate` (the AICA's
++    // 44.1 kHz). False with error() set when there is no device, which is an ordinary outcome on a
++    // build machine and not a failure worth stopping a run for.
+     bool open(unsigned rate = 44100);
+     void close();
+     bool is_open() const noexcept { return stream_ != nullptr; }
++    unsigned device_rate() const noexcept { return out_rate_; }
+ 
+-    // One stereo sample from the AICA. Buffered until a block is worth sending.
++    // One stereo sample from the AICA.
+     void push(std::int16_t left, std::int16_t right);
+-    // Sends whatever is buffered, whether or not it fills a block. For the end of a run.
++    // Sends whatever is buffered, whether or not it fills a block, then a short fade-out from the
++    // last output sample down to zero, so the moment the device is stopped is silent. For the end
++    // of a run. Bounded: the last kAhead input frames never become output and are left in the
++    // converter.
+     void flush();
+ 
+-    // How many samples the device still has to play. The launcher uses it to tell "the guest is
+-    // ahead" from "the guest is behind" when it reports.
++    // How many output samples the device still has to play (converter backlog + SDL's queue).
+     unsigned queued_samples() const;
+ 
+-    // How full the queue is allowed to get before samples are dropped. Roughly a fifth of a second
+-    // at 44.1 kHz: enough to ride out a slow frame, short enough that sound stays in step with the
+-    // picture.
+-    unsigned high_water = 8192;
++    // How full the queue may get before input is dropped, in milliseconds so it scales with the
++    // device rate: a device that consumes slower than nominal (Bluetooth, a slow disk driver) drifts
++    // the queue up slowly and the controller brings it back; dropping is for a stalled device.
++    unsigned high_water_ms = 400;
+ 
+-    // Dynamic rate control (dreamcomp): the guest's clock and the sound card's never agree
+-    // exactly, so the queue drifts until it overflows (a dropped block, a click) or runs dry (an
+-    // underrun, a crackle). Each block nudges SDL's playback ratio by at most `max_skew` (0.5 %,
+-    // far below what anyone hears as pitch) to hold the queue at `target` samples. Dropping is
+-    // kept for the case rate control cannot fix, such as the guest having been paused.
+-    unsigned target = 3072;   // ~70 ms at 44.1 kHz: room for a slow frame, short enough for sync
+-    float max_skew = 0.005f;
++    // Queue depth in milliseconds, so the safety margin is the same on 44.1, 48, 96 and 192 kHz
++    // devices: a level-load hitch measured 52 ms, and the device buffer is 23 ms. 100 ms covers both.
++    //
++    // The controller has to work from SDL_GetAudioStreamQueued, which is a staircase: the device
++    // pulls whole chunks (512 frames at 48 kHz) and the reading jumps by up to 512 frames =
++    // 10.7 % of the 100 ms target. Using it directly made the ratio jump +-1..2 % every tick
++    // (audible wow/flutter). So the reading is averaged per input block (one sample per 512-frame
++    // block, ~86/s) and the controller uses the average over the last kSlowWindow blocks
++    // (~2.2 s = well over 100 pull chunks), which removes the staircase: measured residual ripple
++    // of the average is under ~1 % of target. Two more guards: the control is proportional
++    // (correction = gain * filtered error, clamped to max_skew 2 %) with a dead zone of 1 % of
++    // target and with a dead band on the correction itself (min_change 0.05 %, 0.9 cent): the
++    // ratio is held constant unless it would move by at least that much. A real starvation is
++    // handled separately on a fast 16-block (~0.19 s) average: when the queue drops below
++    // fast_low (65 %) of target the full proportional correction (up to 2 %) is applied at once,
++    // so a level-load hitch is still refilled in a couple of seconds.
++    unsigned target_ms = 100;
++    float max_skew = 0.02f;        // hard limit on the speed correction
++    float gain = 0.02f;            // proportional gain on the slow filtered queue error (plant tau 5 s > 2.2 s filter lag: damped)
++    float emergency_gain = 0.08f;  // gain on the fast average when the queue leaves [fast_low, fast_high]
++    float dead_zone = 0.01f;       // fraction of target; inside it the current ratio is kept
++    float min_change = 0.0005f;    // smallest ratio move that is applied (0.05 %, ~0.9 cent)
++    float fast_low = 0.65f;        // emergency: queue below this fraction of target
++    float fast_high = 1.35f;       // emergency: queue above this fraction of target
++    unsigned control_blocks = 4;
+     bool rate_control = true;
+ 
+     std::uint64_t pushed = 0, dropped = 0, blocks = 0, underruns = 0;
+-    float ratio = 1.0f;  // the playback ratio last set
++    // How many times the conversion ratio was changed, and the last value applied.
++    std::uint64_t ratio_changes = 0;
++    float ratio = 1.0f;
++
+     const std::string& error() const noexcept { return error_; }
+ 
+ private:
+-    static constexpr std::size_t kBlockFrames = 512;  // stereo frames per send
++    static constexpr std::size_t kBlockFrames = 512;    // input frames per queue evaluation
++    static constexpr std::size_t kScratchFrames = 1024; // output frames waiting for SDL
++    void drain();
++    void send(std::size_t frames);
++    void evaluate_queue();
+ 
+     SDL_AudioStream* stream_ = nullptr;
+-    std::vector<std::int16_t> block_;
++    RateConverter converter_;
++    std::vector<std::int16_t> scratch_;
++    std::size_t scratch_frames_ = 0;
+     unsigned rate_ = 44100;
++    unsigned out_rate_ = 44100;
++    unsigned since_eval_ = 0;
++    unsigned drop_frames_ = 0;   // input frames still to discard for this block
++    unsigned target_frames_ = 0; // target_ms at the device rate, computed in open()
++    unsigned high_water_frames_ = 0;  // high_water_ms at the device rate, computed in open()
++    // Averaging windows for the staircase SDL queue reading (one sample per 512-frame input block):
++    // a slow one for the control law, a short one to react to real starvation.
++    static constexpr unsigned kSlowWindow = 192;
++    static constexpr unsigned kFastWindow = 16;
++    unsigned slow_samples_[kSlowWindow] = {};
++    unsigned slow_pos_ = 0, slow_count_ = 0;
++    unsigned long long slow_sum_ = 0;
++    unsigned fast_samples_[kFastWindow] = {};
++    unsigned fast_pos_ = 0, fast_count_ = 0;
++    unsigned long long fast_sum_ = 0;
++    std::int16_t last_left_ = 0, last_right_ = 0;   // last output sample handed to SDL
++    bool flushed_ = false;
+     std::string error_;
+ };
+ 
+diff --git a/engine/audio/src/sdl_sink.cpp b/engine/audio/src/sdl_sink.cpp
+index f6ea7d6..015ba4d 100644
+--- a/engine/audio/src/sdl_sink.cpp
++++ b/engine/audio/src/sdl_sink.cpp
+@@ -23,10 +23,31 @@ bool Sink::open(unsigned rate) {
+         error_ = std::string("SDL_InitSubSystem(audio): ") + SDL_GetError();
+         return false;
+     }
++    // Open the stream at the device's own rate so SDL does no rate conversion of its own; the
++    // AICA's 44.1 kHz is converted here, where the ratio can change without rewriting the waveform.
++    out_rate_ = rate;
++    SDL_AudioSpec native{};
++    int native_frames = 0;
++    if (SDL_GetAudioDeviceFormat(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &native, &native_frames) &&
++        native.freq > 0)
++        out_rate_ = static_cast<unsigned>(native.freq);
++    // Test/diagnostic hook: force a device rate so the conversion and the queue target can be
++    // exercised at 96 and 192 kHz with the disk driver.
++    if (const char* forced = std::getenv("DREAM_AUDIO_DEVICE_RATE")) {
++        const int v = std::atoi(forced);
++        if (v > 0)
++            out_rate_ = static_cast<unsigned>(v);
++    }
++    target_frames_ = static_cast<unsigned>((static_cast<unsigned long long>(out_rate_) * target_ms) / 1000u);
++    if (target_frames_ < 64)
++        target_frames_ = 64;
++    high_water_frames_ = static_cast<unsigned>((static_cast<unsigned long long>(out_rate_) * high_water_ms) / 1000u);
++    if (high_water_frames_ < target_frames_ * 2)
++        high_water_frames_ = target_frames_ * 2;
+     SDL_AudioSpec spec{};
+     spec.format = SDL_AUDIO_S16;
+     spec.channels = 2;
+-    spec.freq = static_cast<int>(rate);
++    spec.freq = static_cast<int>(out_rate_);
+     stream_ = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, nullptr, nullptr);
+     if (!stream_) {
+         error_ = std::string("SDL_OpenAudioDeviceStream: ") + SDL_GetError();
+@@ -34,75 +55,207 @@ bool Sink::open(unsigned rate) {
+     }
+     // A device opened this way starts paused, so that an application can queue something before
+     // the first sample is due.
++    converter_.configure(rate_, out_rate_);
++    if (std::getenv("DREAM_AUDIO_TRACE"))
++        std::fprintf(stderr, "audio: open at %llu ms, %u -> %u Hz\n",
++                     static_cast<unsigned long long>(SDL_GetTicks()), rate_, out_rate_);
++    scratch_.assign(kScratchFrames * 2, 0);
++    scratch_frames_ = 0;
++    since_eval_ = 0;
++    drop_frames_ = 0;
++    last_left_ = last_right_ = 0;
++    flushed_ = false;
++    pushed = dropped = blocks = underruns = ratio_changes = 0;
++    ratio = 1.0f;
++    slow_pos_ = slow_count_ = 0;
++    slow_sum_ = 0;
++    fast_pos_ = fast_count_ = 0;
++    fast_sum_ = 0;
++    // Start with the device queue already full of silence: the stream opens paused for exactly
++    // this. Without it the queue begins at zero and a level-load hitch in the first seconds can
++    // starve the device, which SDL fills with silence -- an audible dropout (52 ms measured).
++    {
++        std::vector<std::int16_t> silence(static_cast<std::size_t>(target_frames_) * 2, 0);
++        SDL_PutAudioStreamData(stream_, silence.data(),
++                               static_cast<int>(silence.size() * sizeof(std::int16_t)));
++    }
++    // A device opened this way starts paused, so that an application can queue something before
++    // the first sample is due.
+     if (!SDL_ResumeAudioStreamDevice(stream_)) {
+         error_ = std::string("SDL_ResumeAudioStreamDevice: ") + SDL_GetError();
+         close();
+         return false;
+     }
+-    block_.reserve(kBlockFrames * 2);
+     return true;
+ }
+ 
+ void Sink::close() {
+     if (stream_) {
++        // Let the device play what is queued (flush() ends it with a fade to zero) before the
++        // stream is destroyed; destroying straight away cuts the waveform mid-sample -- a click.
++        const unsigned long long deadline = SDL_GetTicks() + 500;
++        while (SDL_GetTicks() < deadline && SDL_GetAudioStreamQueued(stream_) > 0)
++            SDL_Delay(2);
+         SDL_DestroyAudioStream(stream_);
+         stream_ = nullptr;
+     }
+-    block_.clear();
++    converter_.reset();
++    scratch_.clear();
++    scratch_frames_ = 0;
++    since_eval_ = 0;
++    drop_frames_ = 0;
+ }
+ 
+ unsigned Sink::queued_samples() const {
+     if (!stream_)
+         return 0;
+     const int bytes = SDL_GetAudioStreamQueued(stream_);
+-    if (bytes <= 0)
+-        return 0;
+-    return static_cast<unsigned>(bytes) / 4u;  // 16-bit stereo
++    const unsigned in_sdl = bytes > 0 ? static_cast<unsigned>(bytes) / 4u : 0u;  // 16-bit stereo
++    const unsigned in_converter =
++        static_cast<unsigned>(std::max(0.0, converter_.buffered_output_frames()));
++    return in_sdl + in_converter;
+ }
+ 
+ void Sink::push(std::int16_t left, std::int16_t right) {
+     if (!stream_)
+         return;
+-    block_.push_back(left);
+-    block_.push_back(right);
+     ++pushed;
+-    if (block_.size() < kBlockFrames * 2)
++    // The device is far behind: discard this input frame instead of letting the delay grow without
++    // limit. Dropping is audible once; a queue that only grows is audible for the rest of the run.
++    if (drop_frames_) {
++        --drop_frames_;
++        ++dropped;
++        return;
++    }
++    const std::int16_t frame[2] = {left, right};
++    converter_.push(frame, 1);
++    // Pull what the interpolator can produce now; the device drains it on its own clock.
++    drain();
++    if (scratch_frames_ >= kScratchFrames / 2) {
++        send(scratch_frames_);
++        scratch_frames_ = 0;
++    }
++    if (++since_eval_ >= kBlockFrames) {
++        since_eval_ = 0;
++        blocks += kBlockFrames;
++        evaluate_queue();
++    }
++}
++
++void Sink::drain() {
++    while (scratch_frames_ < kScratchFrames) {
++        const std::size_t n = converter_.produce(scratch_.data() + scratch_frames_ * 2,
++                                                 kScratchFrames - scratch_frames_);
++        if (!n)
++            break;
++        scratch_frames_ += n;
++    }
++}
++
++void Sink::send(std::size_t frames) {
++    if (!stream_ || !frames)
+         return;
++    SDL_PutAudioStreamData(stream_, scratch_.data(),
++                           static_cast<int>(frames * 2 * sizeof(std::int16_t)));
++    last_left_ = scratch_[frames * 2 - 2];
++    last_right_ = scratch_[frames * 2 - 1];
++}
++
++void Sink::evaluate_queue() {
+     const unsigned queued = queued_samples();
+-    // Ran dry since the last block (not counting the very first fill): something was audible.
+-    if (queued == 0 && blocks > 0)
+-        ++underruns;
+-    if (rate_control && target > 0) {
+-        // Proportional control on the queue error, clamped. Above target: play slightly faster.
+-        const float error = (static_cast<float>(queued) - static_cast<float>(target)) /
+-                            static_cast<float>(target);
+-        float r = 1.0f + std::clamp(error * max_skew, -max_skew, max_skew);
+-        if (std::abs(r - ratio) > 0.0002f) {
+-            SDL_SetAudioStreamFrequencyRatio(stream_, r);
+-            ratio = r;
+-        }
++    // One sample per 512-frame block. The raw reading is a staircase (the device pulls whole
++    // chunks); the slow average over ~2.2 s is what the control law uses, the fast one (~0.19 s)
++    // only detects real starvation.
++    if (slow_count_ == kSlowWindow)
++        slow_sum_ -= slow_samples_[slow_pos_];
++    slow_samples_[slow_pos_] = queued;
++    slow_pos_ = (slow_pos_ + 1) % kSlowWindow;
++    if (slow_count_ < kSlowWindow)
++        ++slow_count_;
++    slow_sum_ += queued;
++    if (fast_count_ == kFastWindow)
++        fast_sum_ -= fast_samples_[fast_pos_];
++    fast_samples_[fast_pos_] = queued;
++    fast_pos_ = (fast_pos_ + 1) % kFastWindow;
++    if (fast_count_ < kFastWindow)
++        ++fast_count_;
++    fast_sum_ += queued;
++    const unsigned slow = static_cast<unsigned>(slow_sum_ / slow_count_);
++    const unsigned fast = static_cast<unsigned>(fast_sum_ / fast_count_);
++    if (std::getenv("DREAM_AUDIO_TRACE")) {
++        const int sq = SDL_GetAudioStreamQueued(stream_);
++        std::fprintf(stderr, "audio: eval t=%llu queued=%u slow=%u fast=%u sdl=%d ratio=%.4f\n",
++                     static_cast<unsigned long long>(SDL_GetTicks()), queued, slow, fast, sq, (double)ratio);
+     }
+-    // The guest is far ahead of the device: throw this block away rather than let the delay
+-    // between what is on screen and what is heard grow without limit. Dropping is audible once,
+-    // whereas a queue that only grows is audible for the rest of the run.
+-    if (queued > high_water) {
++    // Ran dry since the last evaluation (not counting the very first fill): something was audible.
++    if (queued == 0 && blocks > kBlockFrames)
++        ++underruns;
++    if (queued > high_water_frames_) {
++        drop_frames_ = kBlockFrames;
+         if (std::getenv("DREAM_AUDIO_TRACE"))
+             std::fprintf(stderr, "audio: drop at %llu ms, %u queued\n",
+                          static_cast<unsigned long long>(SDL_GetTicks()), queued);
+-        dropped += kBlockFrames;
+-        block_.clear();
++    }
++    static const bool no_control = std::getenv("DREAM_AUDIO_NO_RATECONTROL") != nullptr;
++    if (!rate_control || no_control || target_frames_ == 0)
+         return;
++    if ((blocks / kBlockFrames) % control_blocks != 0)
++        return;
++    const float target = static_cast<float>(target_frames_);
++    const float e_slow = (static_cast<float>(slow) - target) / target;
++    const float e_fast = (static_cast<float>(fast) - target) / target;
++    float correction;
++    if (fast < fast_low * target || fast > fast_high * target) {
++        // Real starvation (or a stalled device): react at once on the fast average. Normal
++        // staircase noise stays inside +-11 % of target and never triggers this path.
++        correction = std::clamp(e_fast * emergency_gain, -max_skew, max_skew);
++    } else {
++        if (std::abs(e_slow) <= dead_zone)
++            return;   // hysteresis: keep the current ratio
++        correction = std::clamp(e_slow * gain, -max_skew, max_skew);
+     }
+-    flush();
++    // Dead band on the correction itself: the ratio moves only in steps of at least min_change,
++    // so the small residual ripple of the filtered average cannot flutter the pitch.
++    if (std::abs(correction - static_cast<float>(converter_.correction())) < min_change)
++        return;
++    converter_.set_correction(correction, max_skew);
++    // Report what the converter actually does (it clamps to its own limit), not the requested value.
++    ratio = static_cast<float>(1.0 + converter_.correction());
++    ++ratio_changes;
+ }
+ 
+ void Sink::flush() {
+-    if (!stream_ || block_.empty())
++    if (!stream_ || flushed_)
+         return;
+-    SDL_PutAudioStreamData(stream_, block_.data(),
+-                           static_cast<int>(block_.size() * sizeof(std::int16_t)));
+-    ++blocks;
+-    block_.clear();
++    flushed_ = true;
++    // Drain what the interpolator can produce, in scratch-sized chunks. The last kAhead input frames
++    // never become output (the kernel needs samples after them), so stop on a round that produces
++    // nothing rather than waiting for a backlog that cannot drain.
++    for (;;) {
++        const std::size_t before = scratch_frames_;
++        drain();
++        const bool progressed = scratch_frames_ > before;
++        if (scratch_frames_) {
++            send(scratch_frames_);
++            scratch_frames_ = 0;
++        }
++        if (!progressed)
++            break;
++    }
++    // Fade-out: 20 ms from the last output sample down to zero (cosine shape). The tail is appended
++    // in front of the device's silence, so stopping the device afterwards is silent instead of a
++    // click.
++    const unsigned frames = out_rate_ / 50;   // 20 ms
++    if (frames > 0) {
++        std::vector<std::int16_t> tail(static_cast<std::size_t>(frames) * 2);
++        for (unsigned i = 0; i < frames; ++i) {
++            const float x = static_cast<float>(i) / static_cast<float>(frames);
++            const float gain = 0.5f * (1.0f + std::cos(kPi * x));   // 1 at i = 0, 0 at the end
++            tail[i * 2 + 0] = static_cast<std::int16_t>(std::lrint(last_left_ * gain));
++            tail[i * 2 + 1] = static_cast<std::int16_t>(std::lrint(last_right_ * gain));
++        }
++        SDL_PutAudioStreamData(stream_, tail.data(), static_cast<int>(tail.size() * sizeof(std::int16_t)));
++    }
+ }
+ 
+ }  // namespace dream::audio
+diff --git a/engine/audio/tests/test_rate_convert.cpp b/engine/audio/tests/test_rate_convert.cpp
+new file mode 100644
+index 0000000..2463535
+--- /dev/null
++++ b/engine/audio/tests/test_rate_convert.cpp
+@@ -0,0 +1,223 @@
++// test_rate_convert.cpp - unit checks for the sink's resampler (dream::audio::RateConverter).
++// Registered with CTest as `audio.resampler`; exits non-zero on any failed check.
++//
++//   RateConverter: 24-tap windowed-sinc polyphase interpolator, continuous fractional read position.
++//   Checks: 1:1 bit-exact pass-through, output length per rate pair, tone SNR at correction
++//   0 / +2 % / -2 %, correction clamp (2 % hard limit), continuity across correction changes,
++//   and bounded produce() on empty input.
++#include <algorithm>
++#include <cmath>
++#include <cstdint>
++#include <cstdio>
++#include <cstdlib>
++#include <cstring>
++#include <vector>
++
++#include "dream/audio/rate_convert.h"
++
++using dream::audio::RateConverter;
++
++static int g_failures = 0;
++static int g_checks = 0;
++
++static void check(bool ok, const char* what) {
++    ++g_checks;
++    std::printf("  %s %s\n", ok ? "ok  " : "FAIL", what);
++    if (!ok)
++        ++g_failures;
++}
++
++static const double kPi = 3.14159265358979323846;
++
++static std::vector<std::int16_t> make_tone(double rate, double hz, double seconds) {
++    const int n = (int)(rate * seconds);
++    std::vector<std::int16_t> v(static_cast<std::size_t>(n) * 2);
++    for (int i = 0; i < n; ++i) {
++        const auto s = (std::int16_t)lrint(20000.0 * std::sin(2.0 * kPi * hz * i / rate));
++        v[static_cast<std::size_t>(i) * 2] = s;
++        v[static_cast<std::size_t>(i) * 2 + 1] = s;
++    }
++    return v;
++}
++
++// Feed one frame at a time (as the sink does), produce greedily, then drain.
++static std::vector<std::int16_t> run(RateConverter& rc, const std::vector<std::int16_t>& in,
++                                     double in_rate, double out_rate, double correction) {
++    rc.configure(in_rate, out_rate);
++    rc.set_correction(correction);
++    std::vector<std::int16_t> out;
++    std::vector<std::int16_t> chunk(4096 * 2);
++    const std::size_t frames = in.size() / 2;
++    for (std::size_t i = 0; i < frames; ++i) {
++        rc.push(&in[i * 2], 1);
++        for (;;) {
++            const std::size_t n = rc.produce(chunk.data(), 4096);
++            if (!n)
++                break;
++            out.insert(out.end(), chunk.begin(), chunk.begin() + static_cast<long>(n * 2));
++        }
++    }
++    for (int guard = 0; guard < 1000; ++guard) {
++        const std::size_t n = rc.produce(chunk.data(), 4096);
++        if (!n)
++            break;
++        out.insert(out.end(), chunk.begin(), chunk.begin() + static_cast<long>(n * 2));
++    }
++    return out;
++}
++
++// SNR of a 4 kHz tone after interpolation at the given correction: fit sine/cosine at
++// 4000 * (1 + correction) Hz (the interpolator shifts pitch by the correction), residual = error.
++static double tone_snr(double in_rate, double out_rate, double correction) {
++    auto in = make_tone(in_rate, 4000.0, 1.0);
++    RateConverter rc;
++    auto out = run(rc, in, in_rate, out_rate, correction);
++    const std::size_t frames = out.size() / 2;
++    const std::size_t n0 = 2000, n1 = frames > 4000 ? frames - 2000 : frames;
++    const double w = 2.0 * kPi * 4000.0 * (1.0 + correction) / out_rate;
++    double ss = 0, sc = 0, cc = 0, ys = 0, yc = 0;
++    for (std::size_t i = n0; i < n1; ++i) {
++        const double s = std::sin(w * (double)i), c = std::cos(w * (double)i);
++        const double y = out[i * 2];
++        ss += s * s;
++        sc += s * c;
++        cc += c * c;
++        ys += y * s;
++        yc += y * c;
++    }
++    const double det = ss * cc - sc * sc;
++    const double a = (ys * cc - yc * sc) / det;
++    const double b = (ss * yc - sc * ys) / det;
++    const double amp = std::hypot(a, b);
++    double err2 = 0;
++    for (std::size_t i = n0; i < n1; ++i) {
++        const double s = std::sin(w * (double)i), c = std::cos(w * (double)i);
++        const double model = a * s + b * c;
++        const double e = out[i * 2] - model;
++        err2 += e * e;
++    }
++    const double rms = std::sqrt(err2 / (double)(n1 - n0));
++    return 20.0 * std::log10((amp / std::sqrt(2.0)) / std::max(rms, 1e-9));
++}
++
++int main() {
++    // 1. 1:1 with no correction: samples pass through untouched.
++    {
++        auto in = make_tone(44100, 440, 0.25);
++        RateConverter rc;
++        auto out = run(rc, in, 44100, 44100, 0.0);
++        const std::size_t out_frames = out.size() / 2;
++        bool same = out_frames > 1000 && out_frames <= in.size() / 2;
++        for (std::size_t i = 0; same && i < out_frames; ++i)
++            same = out[i * 2] == in[i * 2] && out[i * 2 + 1] == in[i * 2 + 1];
++        check(same, "44.1k -> 44.1k is a bit-exact pass-through");
++        check(std::abs((long)out_frames - (long)(in.size() / 2)) <= RateConverter::kAhead + 2,
++              "44.1k -> 44.1k keeps its length");
++    }
++
++    // 2. Length per rate pair stays within one kernel's worth.
++    {
++        struct Case { double in, out; };
++        const Case cases[] = {{44100, 48000}, {44100, 44100}, {48000, 44100}, {44100, 96000}, {44100, 32000}};
++        for (const auto& c : cases) {
++            auto in = make_tone(c.in, 1000, 0.25);
++            RateConverter rc;
++            auto out = run(rc, in, c.in, c.out, 0.0);
++            const double want = (double)(in.size() / 2) * c.out / c.in;
++            const double diff = std::fabs((double)(out.size() / 2) - want);
++            char msg[128];
++            std::snprintf(msg, sizeof msg, "%.0f -> %.0f: length %.0f vs %.0f (<= 64)", c.in, c.out,
++                          (double)(out.size() / 2), want);
++            check(diff <= 64.0, msg);
++        }
++    }
++
++    // 3. Tone SNR at correction 0, +2 % and -2 % (the full controller range must be accepted and clean).
++    {
++        const double snr0 = tone_snr(44100, 48000, 0.0);
++        const double snrp = tone_snr(44100, 48000, 0.02);
++        const double snrm = tone_snr(44100, 48000, -0.02);
++        char msg[160];
++        std::snprintf(msg, sizeof msg, "4 kHz tone 44.1->48 kHz, corr 0: SNR %.1f dB (> 80)", snr0);
++        check(snr0 > 80.0, msg);
++        std::snprintf(msg, sizeof msg, "4 kHz tone, corr +2 %%: SNR %.1f dB (> 80)", snrp);
++        check(snrp > 80.0, msg);
++        std::snprintf(msg, sizeof msg, "4 kHz tone, corr -2 %%: SNR %.1f dB (> 80)", snrm);
++        check(snrm > 80.0, msg);
++    }
++
++    // 4. Correction clamp: 2 % accepted; larger requests are clamped to 2 %; the converter reports
++    // what it really does.
++    {
++        RateConverter rc;
++        rc.configure(44100, 48000);
++        rc.set_correction(0.02);
++        check(std::fabs(rc.correction() - 0.02) < 1e-9, "+2 % correction is applied in full");
++        rc.set_correction(-0.02);
++        check(std::fabs(rc.correction() + 0.02) < 1e-9, "-2 % correction is applied in full");
++        rc.set_correction(0.05);
++        check(std::fabs(rc.correction() - 0.02) < 1e-9, "+5 % request is clamped to +2 %");
++        rc.set_correction(-0.05);
++        check(std::fabs(rc.correction() + 0.02) < 1e-9, "-5 % request is clamped to -2 %");
++        rc.set_correction(0.005);
++        check(std::fabs(rc.correction() - 0.005) < 1e-9, "+0.5 % correction is applied in full");
++        rc.set_correction(0.02, 0.005);
++        check(std::fabs(rc.correction() - 0.005) < 1e-9, "an explicit smaller limit is honoured");
++        // reported correction and actual step agree: step == base * (1 + correction)
++        rc.set_correction(-0.02);
++        const double base = 44100.0 / 48000.0;
++        check(std::fabs(rc.step() - base * (1.0 + rc.correction())) < 1e-12,
++              "step matches the reported correction");
++    }
++
++    // 5. Correction changes keep the waveform continuous.
++    {
++        auto in = make_tone(44100, 4000, 1.0);
++        RateConverter rc;
++        rc.configure(44100, 48000);
++        std::vector<std::int16_t> out;
++        std::vector<std::int16_t> chunk(4096 * 2);
++        const std::size_t frames = in.size() / 2;
++        const double corr[] = {0.0, 0.02, 0.0, -0.02, 0.0};
++        for (std::size_t i = 0; i < frames; ++i) {
++            if (i % (frames / 5) == 0)
++                rc.set_correction(corr[i / (frames / 5)]);
++            rc.push(&in[i * 2], 1);
++            for (;;) {
++                const std::size_t n = rc.produce(chunk.data(), 4096);
++                if (!n)
++                    break;
++                out.insert(out.end(), chunk.begin(), chunk.begin() + static_cast<long>(n * 2));
++            }
++        }
++        for (int g = 0; g < 100; ++g) {
++            const std::size_t n = rc.produce(chunk.data(), 4096);
++            if (!n)
++                break;
++            out.insert(out.end(), chunk.begin(), chunk.begin() + static_cast<long>(n * 2));
++        }
++        long worst = 0;
++        for (std::size_t i = 2; i < out.size() / 2; ++i)
++            worst = std::max(worst, std::labs(out[i * 2] - out[(i - 1) * 2]));
++        // At +2 % the 4 kHz tone moves at most 2*pi*4080/48000 * 20000 samples per sample (~10675).
++        check(worst < 12000, "correction steps 0 -> +2% -> 0 -> -2% -> 0 keep the waveform continuous");
++    }
++
++    // 6. produce() on empty input is bounded and yields nothing.
++    {
++        RateConverter rc;
++        rc.configure(44100, 48000);
++        std::vector<std::int16_t> chunk(2 * 64);
++        bool nothing = true;
++        for (int i = 0; i < 1000; ++i)
++            nothing = nothing && rc.produce(chunk.data(), 64) == 0;
++        check(nothing, "produce on empty input is bounded and yields nothing");
++    }
++
++    if (g_failures) {
++        std::printf("\naudio.resampler: %d of %d check(s) FAILED\n", g_failures, g_checks);
++        return 1;
++    }
++    std::printf("\naudio.resampler: all %d checks passed\n", g_checks);
++    return 0;
++}
 diff --git a/engine/docs/runtime-render.md b/engine/docs/runtime-render.md
 index 06e1625..2bc855b 100644
 --- a/engine/docs/runtime-render.md
@@ -432,7 +1292,7 @@ index 0000000..0eb4147
 +
 +}  // namespace dream::render
 diff --git a/engine/render/include/dream/render/input_menu.h b/engine/render/include/dream/render/input_menu.h
-index 1d48103..84d0829 100644
+index 1d48103..71a92e4 100644
 --- a/engine/render/include/dream/render/input_menu.h
 +++ b/engine/render/include/dream/render/input_menu.h
 @@ -1,16 +1,30 @@
@@ -518,18 +1378,22 @@ index 1d48103..84d0829 100644
      // Which device's bindings are being edited. Both are always live in play; this is the list the
      // screen shows.
      unsigned device() const noexcept { return device_; }
-@@ -50,6 +82,10 @@ public:
+@@ -50,6 +82,14 @@ public:
      void adjust(int delta, unsigned device_count);  // left/right on the current row
      Action activate();                              // return/A on the current row
      void back();                                    // escape/B
 +    // The two page tabs (settings and controller) sit side by side in the header; this switches
 +    // between them and puts the cursor on the page's first row. Ignored mid-capture and when there
-+    // is only one page.
++    // is only one page. The arrows reach the same tabs: up from the first row focuses them,
++    // left/right switch, down returns to the list.
 +    void next_page();
++    // Diagnostics: put the cursor on the page tabs without a key press (the no-keyboard capture
++    // hook DREAM_MENU_FOCUS=tabs uses it).
++    void focus_tabs() noexcept { tabs_focused_ = true; }
  
      // The result of a capture the caller ran on our behalf.
      void apply_capture(const Binding& b, bool cancelled);
-@@ -57,18 +93,49 @@ public:
+@@ -57,21 +97,55 @@ public:
      void draw(std::uint32_t* rgba, unsigned pitch, unsigned width, unsigned height,
                const std::vector<std::string>& devices) const;
  
@@ -582,6 +1446,12 @@ index 1d48103..84d0829 100644
      bool open_ = false;
      bool awaiting_ = false;
      bool dirty_ = false;
++    // The page tabs hold the cursor: up from the first row moves here, left/right switch pages and
++    // down goes back to the list. Tab switches pages without focusing them.
++    bool tabs_focused_ = false;
+     unsigned device_ = 0;  // 0 is the keyboard; anything else is the gamepad set
+     int row_ = kFirstBinding;
+ };
 diff --git a/engine/render/include/dream/render/overlay.h b/engine/render/include/dream/render/overlay.h
 index 9e9c405..91de79a 100644
 --- a/engine/render/include/dream/render/overlay.h
@@ -1870,10 +2740,10 @@ index 0000000..8c47b55
 +
 +}  // namespace dream::render
 diff --git a/engine/render/src/input_menu.cpp b/engine/render/src/input_menu.cpp
-index d0ec6aa..b0cbc61 100644
+index d0ec6aa..017ed0e 100644
 --- a/engine/render/src/input_menu.cpp
 +++ b/engine/render/src/input_menu.cpp
-@@ -1,20 +1,199 @@
+@@ -1,20 +1,200 @@
  #include "dream/render/input_menu.h"
  
  #include <algorithm>
@@ -1933,8 +2803,8 @@ index d0ec6aa..b0cbc61 100644
 +    return static_cast<int>(std::ceil(static_cast<double>(r) - std::sqrt(static_cast<double>(r) * r -
 +                                                                        dy * dy) -
 +                                      0.5));
-+}
-+
+ }
+ 
 +// A rectangle with its corners taken off, row by row: enough for a menu card that should not look
 +// like a spreadsheet cell, and cheaper than a rasteriser.
 +void rounded(u32* px, unsigned pitch, unsigned w, unsigned h, int x, int y, int rw, int rh,
@@ -1955,8 +2825,8 @@ index d0ec6aa..b0cbc61 100644
 +                 u32 colour, unsigned scale) {
 +    const TextStyle style{colour, 0, scale};
 +    draw_text(px, pitch, w, h, x, y, s, style);
- }
- 
++}
++
 +// The same rounded rectangle, running from one colour to another across the diagonal: grass in the
 +// sun at the top left, water at the bottom right.
 +void rounded_gradient_diag(u32* px, unsigned pitch, unsigned w, unsigned h, int x, int y, int rw,
@@ -2057,6 +2927,7 @@ index d0ec6aa..b0cbc61 100644
      awaiting_ = false;
      dirty_ = false;
 -    row_ = kFirstBinding;
++    tabs_focused_ = false;
 +    page_ = settings_.empty() ? Page::Controller : Page::Settings;
 +    row_ = settings_.empty() ? kFirstBinding : 0;
 +}
@@ -2074,10 +2945,36 @@ index d0ec6aa..b0cbc61 100644
  }
  
  DeviceBindings& InputMenu::editing() {
-@@ -42,6 +221,11 @@ void InputMenu::move(int delta) {
+@@ -33,8 +213,17 @@ bool InputMenu::on_binding(int row, PadControl& out) const {
+ }
+ 
+ void InputMenu::move(int delta) {
+-    if (awaiting_)
++    if (awaiting_ || delta == 0)
+         return;  // the screen is modal while it waits: moving would bind the wrong row
++    if (tabs_focused_) {
++        if (delta > 0)
++            tabs_focused_ = false;  // down from the tabs: the page's first row
++        return;
++    }
++    if (has_settings() && row_ == 0 && delta < 0) {
++        tabs_focused_ = true;  // up from the first row: the page tabs
++        return;
++    }
+     const int n = row_count();
+     row_ = (row_ + delta % n + n) % n;
+ }
+@@ -42,6 +231,18 @@ void InputMenu::move(int delta) {
  void InputMenu::adjust(int delta, unsigned device_count) {
      if (awaiting_ || delta == 0)
          return;
++    if (tabs_focused_) {
++        // Left/right on the tabs picks the page; the cursor stays on the tabs so a player can look
++        // at both, and down enters the list.
++        page_ = delta < 0 ? Page::Settings : Page::Controller;
++        row_ = 0;
++        return;
++    }
 +    if (page_ == Page::Settings) {
 +        if (row_ >= 0 && row_ < settings_rows() && settings_[row_].adjust)
 +            settings_[row_].adjust(delta);
@@ -2086,12 +2983,16 @@ index d0ec6aa..b0cbc61 100644
      if (row_ == kDeviceRow) {
          const int n = static_cast<int>(std::max(1u, device_count));
          device_ = static_cast<unsigned>((static_cast<int>(device_) + delta % n + n) % n);
-@@ -57,8 +241,11 @@ void InputMenu::adjust(int delta, unsigned device_count) {
+@@ -57,8 +258,15 @@ void InputMenu::adjust(int delta, unsigned device_count) {
  InputMenu::Action InputMenu::activate() {
      if (awaiting_)
          return Action::None;
 -    if (row_ == close_row())
 -        return Action::Close;
++    if (tabs_focused_) {
++        tabs_focused_ = false;  // return/A on the tabs goes back to the list
++        return Action::None;
++    }
 +    if (page_ == Page::Settings) {
 +        if (row_ >= 0 && row_ < settings_rows() && settings_[row_].adjust)
 +            settings_[row_].adjust(1);
@@ -2100,8 +3001,14 @@ index d0ec6aa..b0cbc61 100644
      if (row_ == reset_row()) {
          // Only this device's set, so resetting the keyboard cannot silently discard a pad layout
          // somebody spent longer on.
-@@ -83,10 +270,20 @@ InputMenu::Action InputMenu::activate() {
+@@ -81,12 +289,27 @@ InputMenu::Action InputMenu::activate() {
+ }
+ 
  void InputMenu::back() {
++    if (tabs_focused_) {
++        tabs_focused_ = false;  // the first escape leaves the tabs, not the screen
++        return;
++    }
      if (awaiting_)
          awaiting_ = false;  // one escape leaves the capture, a second leaves the screen
 -    else
@@ -2116,13 +3023,14 @@ index d0ec6aa..b0cbc61 100644
 +    if (awaiting_ || !has_settings())
 +        return;
 +    page_ = page_ == Page::Settings ? Page::Controller : Page::Settings;
++    tabs_focused_ = false;
 +    row_ = 0;
 +}
 +
  void InputMenu::apply_capture(const Binding& b, bool cancelled) {
      if (!awaiting_)
          return;
-@@ -110,83 +307,286 @@ void InputMenu::apply_capture(const Binding& b, bool cancelled) {
+@@ -110,83 +333,299 @@ void InputMenu::apply_capture(const Binding& b, bool cancelled) {
      dirty_ = true;
  }
  
@@ -2143,6 +3051,7 @@ index d0ec6aa..b0cbc61 100644
 +    s.reserve(320);
 +    s += has_art() ? 'A' : 'a';
 +    s += page_ == Page::Settings ? 'S' : 'C';
++    s += tabs_focused_ ? 'T' : 't';
 +    s += ':';
 +    s += std::to_string(row_);
 +    s += awaiting_ ? '!' : '.';
@@ -2343,19 +3252,30 @@ index d0ec6aa..b0cbc61 100644
 +            if (active)
 +                rounded(rgba, pitch, width, height, tab_x, tab_y, tab_w, tab_h,
 +                        static_cast<int>(s) * 3, 0x52FFFFFFu);
++            if (active && tabs_focused_) {
++                // The cursor is on the tabs: ring the current one so left/right has something to
++                // move. Four edges rather than a rounded ring -- two pixels is not a curve.
++                const u32 ring = 0xCC000000u;
++                const int e = std::max(2, static_cast<int>(s));
++                fill(rgba, pitch, width, height, tab_x, tab_y, tab_w, e, ring);
++                fill(rgba, pitch, width, height, tab_x, tab_y + tab_h - e, tab_w, e, ring);
++                fill(rgba, pitch, width, height, tab_x, tab_y + e, e, tab_h - e * 2, ring);
++                fill(rgba, pitch, width, height, tab_x + tab_w - e, tab_y + e, e, tab_h - e * 2,
++                     ring);
++            }
 +            put(tab_x + tab_pad, cy + (header - type_h) / 2, label,
 +                active ? kUiText : 0xB0000000u);
 +            tab_x += tab_w + static_cast<int>(s) * 3;
 +        }
 +    }
-+
+ 
+-    // One row. The selected row is a full-width orange bar with white type, which is the only
+-    // strong colour on the card and so reads as the cursor at a glance.
 +    const int list_top = cy + header;
 +    const int list_bottom = cy + card_h - footer;
 +    const int rows = row_count();
 +    const int scroll = std::clamp(row_ - visible / 2, 0, std::max(0, rows - visible));
- 
--    // One row. The selected row is a full-width orange bar with white type, which is the only
--    // strong colour on the card and so reads as the cursor at a glance.
++
 +    // One row: label on the left, value against the right edge, and the selected row a breath of
 +    // white. The card is two colours; the cursor is light, not a third colour.
      auto row = [&](int index, const std::string& name, const std::string& value) {
@@ -2451,6 +3371,7 @@ index d0ec6aa..b0cbc61 100644
 +    fill(rgba, pitch, width, height, left, rule_y, right - left, std::max(1, static_cast<int>(s) / 2),
 +         kUiTrack);
 +    const char* help = awaiting_ ? tr("PRESS AN INPUT TO BIND, ESC CANCELS")
++        : tabs_focused_ ? tr("LEFT/RIGHT SWITCH PAGE, DOWN RETURNS")
 +        : page_ == Page::Settings ? tr("LEFT/RIGHT CHANGE  TAB SWITCHES  ESC CLOSES")
 +                                  : tr("ARROWS MOVE  ENTER BINDS  TAB SWITCHES  ESC CLOSES");
 +    const std::string hint = shrink(tr(help), right - left);
@@ -2962,10 +3883,10 @@ index 0000000..7e2d55d
 +}  // namespace dream::render
 diff --git a/engine/render/src/ui_text_strings.inc b/engine/render/src/ui_text_strings.inc
 new file mode 100644
-index 0000000..f450390
+index 0000000..968064d
 --- /dev/null
 +++ b/engine/render/src/ui_text_strings.inc
-@@ -0,0 +1,51 @@
+@@ -0,0 +1,52 @@
 +// The UI's English/Chinese pairs. Kept as data (not code) so tools/gen_cjk_font.py can read the
 +// same table when it builds the bitmap atlas: every Chinese character used here is in the font.
 +TR("SETTINGS", "设置")
@@ -2982,6 +3903,7 @@ index 0000000..f450390
 +TR("PRESS AN INPUT TO BIND, ESC CANCELS", "按下输入以绑定, ESC 取消")
 +TR("LEFT/RIGHT CHANGE  TAB SWITCHES  ESC CLOSES", "左右调整  TAB 切换  ESC 关闭")
 +TR("ARROWS MOVE  ENTER BINDS  TAB SWITCHES  ESC CLOSES", "方向键移动  回车绑定  TAB 切换  ESC 关闭")
++TR("LEFT/RIGHT SWITCH PAGE, DOWN RETURNS", "左右切换页签，下返回列表")
 +TR("START", "开始")
 +TR("D-PAD UP", "方向上")
 +TR("D-PAD DOWN", "方向下")
@@ -5137,10 +6059,10 @@ index 0000000..a4c5f98
 +    CHECK_FALSE(dream::render::gif_decode(nullptr, 0, img, &error));
 +}
 diff --git a/engine/render/tests/test_input_menu.cpp b/engine/render/tests/test_input_menu.cpp
-index e3100ee..6a94e35 100644
+index e3100ee..6901110 100644
 --- a/engine/render/tests/test_input_menu.cpp
 +++ b/engine/render/tests/test_input_menu.cpp
-@@ -133,8 +133,28 @@ TEST_CASE("reset restores one device, not both") {
+@@ -133,8 +133,40 @@ TEST_CASE("reset restores one device, not both") {
      CHECK(m.bindings().gamepad[PadControl::A].text() == "button:a");
  }
  
@@ -5156,10 +6078,22 @@ index e3100ee..6a94e35 100644
 +    CHECK(m.activate() == InputMenu::Action::None);  // a setting row adjusts rather than closes
 +    CHECK(adjusted == 1);
 +    CHECK(m.is_open());
-+    // The pages are tabs: switching puts the cursor on the other page's first row, the device row.
-+    m.next_page();
++    // The pages are tabs: up from the first row puts the cursor on them, left/right switch pages,
++    // and down returns to the list. Switching puts the cursor on the other page's first row.
++    m.move(-1);
++    m.adjust(1, 2);
++    m.move(1);
 +    m.adjust(1, 2);
 +    CHECK(m.device() == 1);
++    m.move(-1);
++    m.adjust(-1, 2);
++    m.move(1);
++    CHECK(m.activate() == InputMenu::Action::None);
++    CHECK(adjusted == 2);
++    // Tab still switches without touching the tabs, for a pad's shoulder button.
++    m.next_page();
++    m.adjust(1, 2);
++    CHECK(m.device() == 0);
 +    // Escape from the controller page returns to the settings page, a second escape closes it.
 +    m.back();
 +    CHECK(m.is_open());
@@ -5312,7 +6246,7 @@ index f5c2c39..e2154de 100644
    src/hle/bios.cpp
    src/maple/maple.cpp
 diff --git a/engine/runtime/boot/boot_main.cpp b/engine/runtime/boot/boot_main.cpp
-index 4888b5f..3f1dab1 100644
+index 4888b5f..874feb7 100644
 --- a/engine/runtime/boot/boot_main.cpp
 +++ b/engine/runtime/boot/boot_main.cpp
 @@ -31,6 +31,7 @@
@@ -6025,19 +6959,22 @@ index 4888b5f..3f1dab1 100644
          "  --mod DIR              serve DIR's files in place of the disc's (repeatable; the first\n"
          "                         --mod providing a file wins; dreamcomp docs/MODS.md)\n"
          "  --rumble N             controller rumble strength, 0 (off) to 100 percent (default)\n"
-@@ -1645,6 +1988,11 @@ static std::uint64_t g_render_ns = 0, g_renders = 0;
+@@ -1645,6 +1988,14 @@ static std::uint64_t g_render_ns = 0, g_renders = 0;
  
  // Crash reports (dreamcomp): defined at the end of this file, away from <windows.h>'s macros.
  void install_crash_handler();
 +// Hides a console this process opened for itself (defined next to the crash handler, at the end).
 +void hide_own_console();
++// Closes that console once the first frame is up, so it never sits over the game; a terminal's
++// console and a redirected handle are left alone (defined next to the crash handler, at the end).
++void console_when_running();
 +// A representative colour from a band of a picture (defined with the console helper, at the end).
 +std::uint32_t band_colour(const dream::render::GifImage& image, unsigned y0, unsigned y1,
 +                          int hue_from, int hue_to, std::uint32_t fallback);
  // Sleeps until `t` within a fraction of a millisecond (dreamcomp; Windows: a high-resolution
  // waitable timer, where std::this_thread::sleep_until wakes 1-3 ms late). Defined at the end.
  void precise_sleep_until(std::chrono::steady_clock::time_point t);
-@@ -1668,6 +2016,9 @@ std::uint64_t thread_cpu_cycles();
+@@ -1668,6 +2019,9 @@ std::uint64_t thread_cpu_cycles();
  
  int main(int argc, char** argv) {
      install_crash_handler();
@@ -6047,7 +6984,7 @@ index 4888b5f..3f1dab1 100644
      if (std::getenv("DREAM_CRASH_TEST")) {  // checks the crash report itself
          volatile int* nowhere = nullptr;
          *nowhere = 1;
-@@ -1704,8 +2055,11 @@ int main(int argc, char** argv) {
+@@ -1704,8 +2058,11 @@ int main(int argc, char** argv) {
      bool shot_presented = false;
  #ifdef DREAM_WITH_RENDERER
      // --present-mode: vsync paces the run to the panel, which is right for playing and wrong for
@@ -6060,7 +6997,7 @@ index 4888b5f..3f1dab1 100644
      // --present-path vulkan|dxgi (dreamcomp; DREAM_PRESENT_PATH the same): dxgi presents through a
      // DXGI flip-model swapchain on Windows, a refresh sooner than some drivers' Vulkan swapchains
      // where the machine has the headroom (dxgi_present.h, docs/PACING.md in dreamcomp).
-@@ -1730,6 +2084,19 @@ int main(int argc, char** argv) {
+@@ -1730,6 +2087,19 @@ int main(int argc, char** argv) {
                                        // start on a synthetic one.
      std::string language = "english";  // --language NAME (dreamcomp): the console's language
      const char* disc_override = nullptr;  // --disc FILE (dreamcomp): the image, overriding [disc]
@@ -6080,7 +7017,7 @@ index 4888b5f..3f1dab1 100644
      float render_aspect = 0.0f;           // --render-aspect A (dreamcomp): render target shape
      // --mod DIR (dreamcomp, repeatable): file-replacement mod roots layered over the disc
      // (gdrom/mod_disc.h); the first root providing a file wins.
-@@ -1741,9 +2108,7 @@ int main(int argc, char** argv) {
+@@ -1741,9 +2111,7 @@ int main(int argc, char** argv) {
      bool interpolate_frames = false;      // --interpolate (dreamcomp): a blended frame between renders
      bool interpolate_auto = false;        // --interpolate-auto: only on displays above 60 Hz
      bool sync_display = false;            // --sync-display (dreamcomp): pace at the display's rate
@@ -6091,7 +7028,7 @@ index 4888b5f..3f1dab1 100644
      std::string dump_vram;            // --dump-vram FILE: video memory and the PVR registers, so
                                        // the renderer's tools can decode a capture's textures
      std::uint64_t dump_ta_frame = 0;  // --dump-ta-frame N: which render to capture (default: the
-@@ -1850,6 +2215,7 @@ int main(int argc, char** argv) {
+@@ -1850,6 +2218,7 @@ int main(int argc, char** argv) {
                  std::fprintf(stderr, "unknown present mode %s: vsync, mailbox or immediate\n", m);
                  return 2;
              }
@@ -6099,7 +7036,7 @@ index 4888b5f..3f1dab1 100644
          }
  #endif
          else if (!std::strcmp(argv[i], "--bindings") && i + 1 < argc) {
-@@ -1863,6 +2229,14 @@ int main(int argc, char** argv) {
+@@ -1863,6 +2232,14 @@ int main(int argc, char** argv) {
              flash_dump = argv[++i];
          } else if (!std::strcmp(argv[i], "--disc") && i + 1 < argc)
              disc_override = argv[++i];
@@ -6114,7 +7051,7 @@ index 4888b5f..3f1dab1 100644
          else if (!std::strcmp(argv[i], "--mod") && i + 1 < argc)
              mod_roots.emplace_back(argv[++i]);
          else if (!std::strcmp(argv[i], "--rumble") && i + 1 < argc)
-@@ -1872,7 +2246,17 @@ int main(int argc, char** argv) {
+@@ -1872,7 +2249,17 @@ int main(int argc, char** argv) {
          else if (!std::strcmp(argv[i], "--soft-clip"))
              soft_clip = true;
          else if (!std::strcmp(argv[i], "--vmu") && i + 1 < argc)
@@ -6133,7 +7070,7 @@ index 4888b5f..3f1dab1 100644
          else if (!std::strcmp(argv[i], "--dump-ta-frame") && i + 1 < argc)
              dump_ta_frame = std::strtoull(argv[++i], nullptr, 0);
          else if (!std::strcmp(argv[i], "--dump-ta-at-frame") && i + 1 < argc)
-@@ -1992,13 +2376,36 @@ int main(int argc, char** argv) {
+@@ -1992,13 +2379,36 @@ int main(int argc, char** argv) {
      std::unique_ptr<dream::gdrom::Disc> disc;
      if (disc_override)
          cfg.disc_image = std::filesystem::path(disc_override);
@@ -6171,7 +7108,7 @@ index 4888b5f..3f1dab1 100644
      std::vector<char> bytes;
      if (std::ifstream in{cfg.binary_path, std::ios::binary}) {
          bytes.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
-@@ -2193,9 +2600,34 @@ int main(int argc, char** argv) {
+@@ -2193,9 +2603,34 @@ int main(int argc, char** argv) {
      dream::maple::Bus maple(sys.sched, sys.holly, sys.memory);
      auto pad = std::make_unique<dream::maple::Controller>();
      dream::maple::Controller* pad_ptr = pad.get();
@@ -6209,7 +7146,7 @@ index 4888b5f..3f1dab1 100644
          auto card = std::make_unique<dream::maple::MemoryCard>();
          switch (card->load(vmu)) {
              case dream::maple::CardStatus::Ok:
-@@ -2213,6 +2645,14 @@ int main(int argc, char** argv) {
+@@ -2213,6 +2648,14 @@ int main(int argc, char** argv) {
                      return 2;
                  }
                  card->format();
@@ -6224,7 +7161,7 @@ index 4888b5f..3f1dab1 100644
                  if (!card->save_as(vmu)) {
                      std::fprintf(stderr, "cannot create a memory card at %s\n", vmu.c_str());
                      return 2;
-@@ -2232,25 +2672,9 @@ int main(int argc, char** argv) {
+@@ -2232,25 +2675,9 @@ int main(int argc, char** argv) {
                  std::fprintf(stderr, "cannot read the memory card image %s\n", vmu.c_str());
                  return 2;
          }
@@ -6252,7 +7189,7 @@ index 4888b5f..3f1dab1 100644
      auto sync_ports = [&](unsigned players) {
          for (unsigned port = 1; port < dream::maple::Bus::kPorts; ++port) {
              const bool want = port < players;
-@@ -2304,7 +2728,7 @@ int main(int argc, char** argv) {
+@@ -2304,7 +2731,7 @@ int main(int argc, char** argv) {
              const std::uint64_t f = sys.spg.frames();
              std::uint16_t held = 0;
              for (const auto& [start, bit] : scripted)
@@ -6261,7 +7198,7 @@ index 4888b5f..3f1dab1 100644
                      held |= bit;
              pad_ptr->state.buttons = static_cast<std::uint16_t>(0xFFFFu & ~held);
          }
-@@ -2336,7 +2760,8 @@ int main(int argc, char** argv) {
+@@ -2336,7 +2763,8 @@ int main(int argc, char** argv) {
          }
          live->show_fps = start_with_fps;
          live->shot_presented = shot_presented;
@@ -6271,7 +7208,7 @@ index 4888b5f..3f1dab1 100644
          live->window.set_present_path(present_path);
          live->screenshot_at = screenshot_at;
          live->capture_at = capture_at;
-@@ -2349,6 +2774,53 @@ int main(int argc, char** argv) {
+@@ -2349,6 +2777,53 @@ int main(int argc, char** argv) {
              std::fprintf(stderr, "window: %s\n", live->error.c_str());
              return 2;
          }
@@ -6325,7 +7262,7 @@ index 4888b5f..3f1dab1 100644
          auto& replacer = live->renderer.textures().replacer();
          if (!texture_pack.empty()) {
              std::string err;
-@@ -2379,10 +2851,10 @@ int main(int argc, char** argv) {
+@@ -2379,10 +2854,10 @@ int main(int argc, char** argv) {
          for (auto* e : dream::host::extensions())
              if (e->wants_overlay())
                  live->overlays.push_back(e);
@@ -6337,7 +7274,7 @@ index 4888b5f..3f1dab1 100644
              live->window.event_filter = [lp](const void* ev) {
                  if (lp->menu.is_open())
                      return false;  // the binding screen keeps its own keys
-@@ -2391,6 +2863,10 @@ int main(int argc, char** argv) {
+@@ -2391,6 +2866,10 @@ int main(int argc, char** argv) {
                          return true;
                  return false;
              };
@@ -6348,7 +7285,7 @@ index 4888b5f..3f1dab1 100644
              auto& hc = dream::host::host_controls();
              hc.quit = [lp] { lp->window.request_close(); };
              hc.open_bindings = [lp] {
-@@ -2406,12 +2882,150 @@ int main(int argc, char** argv) {
+@@ -2406,12 +2885,150 @@ int main(int argc, char** argv) {
              };
              hc.set_render_aspect = [lp](float a) { lp->want_render_aspect = a; };
              hc.set_render_scale = [lp](unsigned sc) { lp->want_scale = std::clamp(sc, 1u, 8u); };
@@ -6499,7 +7436,7 @@ index 4888b5f..3f1dab1 100644
          }
          if (rumble_percent != 100)
              std::printf("rumble: %d%%\n", rumble_percent);
-@@ -2448,6 +3062,35 @@ int main(int argc, char** argv) {
+@@ -2448,6 +3065,35 @@ int main(int argc, char** argv) {
                                   due = std::chrono::steady_clock::time_point{}]() mutable {
              if (previous_vblank)
                  previous_vblank();
@@ -6535,7 +7472,13 @@ index 4888b5f..3f1dab1 100644
              const auto vblank_at = std::chrono::steady_clock::now();
              auto& sync = live->sync;
              if (live->pacing.input_read.time_since_epoch().count() != 0 &&
-@@ -2475,14 +3118,34 @@ int main(int argc, char** argv) {
+@@ -2472,17 +3118,43 @@ int main(int argc, char** argv) {
+             live->pacing.presenting();
+             if (!live->present(sys.spg.frames(), sys.ctx.cycles))
+                 throw StopRun{"the window was closed"};
++            // The game is up: a console opened for the double-click has shown the startup messages
++            // and can close, so it never sits over the picture.
++            console_when_running();
              // The binding screen stops the guest rather than drawing over a running one: nobody
              // rebinds a control mid-corner, and a control being captured cannot also be played.
              // The window keeps presenting, so the screen still draws and still answers the player.
@@ -6550,6 +7493,9 @@ index 4888b5f..3f1dab1 100644
 +                    if (const char* page = std::getenv("DREAM_MENU_PAGE");
 +                        page && !std::strcmp(page, "controller"))
 +                        live->menu.next_page();
++                    if (const char* focus = std::getenv("DREAM_MENU_FOCUS");
++                        focus && !std::strcmp(focus, "tabs"))
++                        live->menu.focus_tabs();
 +                    std::printf("menu: opened at guest frame %llu\n",
 +                                static_cast<unsigned long long>(sys.spg.frames()));
 +                }
@@ -6574,7 +7520,7 @@ index 4888b5f..3f1dab1 100644
                  }
                  due = {};  // start the clock again from now
                  sync.target = {};
-@@ -2665,8 +3328,26 @@ int main(int argc, char** argv) {
+@@ -2665,8 +3337,26 @@ int main(int argc, char** argv) {
      // The console's clock. Seeded from the host clock so a title shows the right date, but that
      // makes two runs of the same build diverge, and a run that cannot be repeated cannot be
      // compared against another. --rtc-seed fixes it.
@@ -6602,7 +7548,7 @@ index 4888b5f..3f1dab1 100644
                                dream::aica::Rtc::kUnixEpochOffset);
      sys.memory.map_mmio(dream::aica::Rtc::kBase, dream::aica::Rtc::kEnd, &aica_rtc);
      int rtc_tick = -1;
-@@ -3069,6 +3750,13 @@ int main(int argc, char** argv) {
+@@ -3069,6 +3759,13 @@ int main(int argc, char** argv) {
                  static_cast<unsigned long long>(live->interp_jumped),
                  static_cast<unsigned long long>(live->interp_welded),
                  live->interp_rendered ? live->interp_ms / static_cast<double>(live->rendered) : 0.0);
@@ -6616,7 +7562,7 @@ index 4888b5f..3f1dab1 100644
          live->pacing.report();
          live->sync.report();
          std::printf("textures: %u decoded in %.1f ms, uploads recorded in %.1f ms, %llu dropped "
-@@ -3151,7 +3839,7 @@ int main(int argc, char** argv) {
+@@ -3151,7 +3848,7 @@ int main(int argc, char** argv) {
          }
      }
      const std::string text = report_text(sys, bios, pvr, stop, host_s, bytes, cfg.link_address,
@@ -6625,16 +7571,18 @@ index 4888b5f..3f1dab1 100644
      std::fputs(text.c_str(), stdout);
      {
          const std::string rel = suggest_relocations(sys, bytes, cfg.link_address, cfg.load_address,
-@@ -3246,6 +3934,128 @@ int main(int argc, char** argv) {
+@@ -3246,6 +3943,186 @@ int main(int argc, char** argv) {
      return rc;
  }
  
 +// ---- console (dreamcomp) ------------------------------------------------------------------------
-+// The game is a window, not a console application (WIN32_EXECUTABLE in the port's CMakeLists), so a
-+// double-click never opens a console at all. Output still has to go somewhere: a redirected handle
-+// is left alone (that is how the tests and the reports capture it), a terminal that started the
-+// process is attached to so a log still appears there, and otherwise the log goes to
-+// rayman2-log.txt in the working directory. DREAM_CONSOLE=log uses the file even from a terminal.
++// The game is a console-subsystem application, so a double-click opens a console and every early
++// message is readable: "No game data found...", a Vulkan error, --help, the startup banner. Once the
++// run is really up -- the first frame has been presented -- the process leaves that console behind:
++// output moves to rayman2-log.txt and the console window closes, so it never sits over the game. A
++// console shared with a terminal that started the process has the shell in its process list and is
++// left alone; a redirected handle is left alone too (that is how tests and reports capture it).
++// DREAM_CONSOLE=show keeps the console up, DREAM_CONSOLE=log moves to the file at once.
 +#if defined(_WIN32)
 +#ifndef NOMINMAX
 +#define NOMINMAX
@@ -6643,27 +7591,83 @@ index 4888b5f..3f1dab1 100644
 +#define WIN32_LEAN_AND_MEAN
 +#endif
 +#include <windows.h>
++#include <fcntl.h>
++#include <io.h>
++#include <sys/stat.h>
 +
-+void hide_own_console() {
-+    const char* want = std::getenv("DREAM_CONSOLE");
-+    const bool to_file = want && (!std::strcmp(want, "log") || !std::strcmp(want, "hide"));
-+    if (!to_file) {
-+        const HANDLE out = GetStdHandle(STD_OUTPUT_HANDLE);
-+        if (out && out != INVALID_HANDLE_VALUE && GetFileType(out) != FILE_TYPE_UNKNOWN)
-+            return;  // redirected or inherited: whoever started us wants the output
-+        if (AttachConsole(ATTACH_PARENT_PROCESS)) {
-+            std::freopen("CONOUT$", "w", stdout);
-+            std::freopen("CONOUT$", "w", stderr);
-+            return;
-+        }
-+    }
-+    std::freopen("rayman2-log.txt", "w", stdout);
-+    std::freopen("rayman2-log.txt", "a", stderr);
++namespace {
++void log_to_file() {
++    std::fflush(stdout);
++    std::fflush(stderr);
++    // _dup2 rather than freopen: it moves the file descriptors under the existing FILE streams, so
++    // every printf in the process follows them, including threads already writing.
++    const int fd = _open("rayman2-log.txt", _O_WRONLY | _O_CREAT | _O_TRUNC | _O_TEXT,
++                         _S_IREAD | _S_IWRITE);
++    if (fd < 0)
++        return;
++    _dup2(fd, 1);
++    _dup2(fd, 2);
++    _close(fd);
 +    std::setvbuf(stdout, nullptr, _IOLBF, 8192);
 +    std::setvbuf(stderr, nullptr, _IONBF, 0);
 +}
++
++bool output_is_console() {
++    const HANDLE out = GetStdHandle(STD_OUTPUT_HANDLE);
++    return out && out != INVALID_HANDLE_VALUE && GetFileType(out) == FILE_TYPE_CHAR;
++}
++}  // namespace
++
++void hide_own_console() {
++    const char* want = std::getenv("DREAM_CONSOLE");
++    if (want && (!std::strcmp(want, "log") || !std::strcmp(want, "hide"))) {
++        std::fflush(stdout);
++        std::fflush(stderr);
++        log_to_file();
++        if (HWND w = GetConsoleWindow())
++            ShowWindow(w, SW_HIDE);
++        FreeConsole();
++        return;
++    }
++    const HANDLE out = GetStdHandle(STD_OUTPUT_HANDLE);
++    if (out && out != INVALID_HANDLE_VALUE && GetFileType(out) != FILE_TYPE_UNKNOWN)
++        return;  // a console (ours or the terminal's) or a redirected handle: leave it alone
++    if (AttachConsole(ATTACH_PARENT_PROCESS)) {
++        std::freopen("CONOUT$", "w", stdout);
++        std::freopen("CONOUT$", "w", stderr);
++        return;
++    }
++    log_to_file();
++}
++
++// Called once the first frame is on screen. Only a console this process owns -- the one the
++// subsystem made for a double-click -- is closed. Startup failures never reach this point, so their
++// message and the "Press Enter to close" stay readable.
++void console_when_running() {
++    static bool done = false;
++    if (done)
++        return;
++    done = true;
++    const char* want = std::getenv("DREAM_CONSOLE");
++    if (want && !std::strcmp(want, "show"))
++        return;
++    if (!output_is_console())
++        return;  // redirected, or already logging to the file
++    DWORD attached[4] = {};
++    if (GetConsoleProcessList(attached, 4) > 1)
++        return;  // a terminal's console: hiding it would hide the user's shell
++    std::fflush(stdout);
++    std::fflush(stderr);
++    log_to_file();
++    std::fprintf(stderr, "console: closed, logging to rayman2-log.txt\n");
++    std::fflush(stderr);
++    if (HWND w = GetConsoleWindow())
++        ShowWindow(w, SW_HIDE);
++    FreeConsole();
++}
 +#else
 +void hide_own_console() {}
++void console_when_running() {}
 +#endif
 +
 +// A representative colour from a band of a picture, inside a hue range: the lit part of the most
@@ -6754,7 +7758,7 @@ index 4888b5f..3f1dab1 100644
  // ---- crash reports (dreamcomp) ------------------------------------------------------------------
  // A player's crash used to leave an empty log: stdout is buffered and dies with the process. Now
  // stdout is unbuffered, and an unhandled exception on any thread prints what, where (module and
-@@ -3297,9 +4107,13 @@ LONG WINAPI on_crash(EXCEPTION_POINTERS* ep) {
+@@ -3297,9 +4174,13 @@ LONG WINAPI on_crash(EXCEPTION_POINTERS* ep) {
                       reinterpret_cast<void*>(r->ExceptionInformation[1]));
      std::fprintf(stderr, "\n");
      // The dump: where the bindings live, which every port has and the player can find.
